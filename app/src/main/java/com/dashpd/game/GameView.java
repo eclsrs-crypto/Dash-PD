@@ -406,20 +406,41 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         float nextY = playerY + dy * playerSpeed * dt;
         if (!isCollidingWithWall(playerX, nextY, playerSize)) playerY = nextY;
 
-        int newRoomC = (int) ((playerX + playerSize / 2) / (TILE_SIZE * STEP));
-        int newRoomR = (int) ((playerY + playerSize / 2) / (TILE_SIZE * STEP));
+    // --- ЛОГИКА КОМНАТ ---
+        int pCol = (int) ((playerX + playerSize / 2) / TILE_SIZE);
+        int pRow = (int) ((playerY + playerSize / 2) / TILE_SIZE);
 
-        if (newRoomR != currentRoomR || newRoomC != currentRoomC) {
-            currentRoomR = newRoomR;
-            currentRoomC = newRoomC;
-            
-            if (currentRoomR >= 0 && currentRoomR < GRID_SIZE && currentRoomC >= 0 && currentRoomC < GRID_SIZE) {
-                if (roomGrid[currentRoomR][currentRoomC] && !roomCleared[currentRoomR][currentRoomC]) {
-                    roomLocked[currentRoomR][currentRoomC] = true;
-                    spawnRoomEnemies(currentRoomR, currentRoomC, roomEnemyCount[currentRoomR][currentRoomC]);
-                }
-            }
+        int checkRoomC = -1;
+        int checkRoomR = -1;
+
+    // Проверяем, находится ли центр игрока ВНУТРИ комнаты (на плитках пола, а не в проеме)
+for (int r = 0; r < GRID_SIZE; r++) {
+    for (int c = 0; c < GRID_SIZE; c++) {
+        if (!roomGrid[r][c]) continue;
+        int startTileR = r * STEP + 1;
+        int startTileC = c * STEP + 1;
+        if (pRow >= startTileR && pRow < startTileR + ROOM_TILES &&
+            pCol >= startTileC && pCol < startTileC + ROOM_TILES) {
+            checkRoomR = r;
+            checkRoomC = c;
+            break;
         }
+    }
+    if (checkRoomR != -1) break;
+}
+
+// Меняем комнату и запираем двери только когда игрок полностью зашел внутрь
+if (checkRoomR != -1 && checkRoomC != -1) {
+    if (checkRoomR != currentRoomR || checkRoomC != currentRoomC) {
+        currentRoomR = checkRoomR;
+        currentRoomC = checkRoomC;
+        
+        if (!roomCleared[currentRoomR][currentRoomC]) {
+            roomLocked[currentRoomR][currentRoomC] = true;
+            spawnRoomEnemies(currentRoomR, currentRoomC, roomEnemyCount[currentRoomR][currentRoomC]);
+        }
+    }
+}
 
         if (currentRoomR >= 0 && currentRoomR < GRID_SIZE && currentRoomC >= 0 && currentRoomC < GRID_SIZE) {
             if (roomLocked[currentRoomR][currentRoomC] && enemies.isEmpty()) {
