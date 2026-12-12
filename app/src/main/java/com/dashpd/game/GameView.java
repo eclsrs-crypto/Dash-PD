@@ -22,7 +22,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private final Paint bgPaint = new Paint();
     private final Paint gridPaint = new Paint();
     private final Paint playerPaint = new Paint();
-    private final Paint playerRegenPaint = new Paint(); // Кисть для эффекта лечения
+    private final Paint playerRegenPaint = new Paint(); 
     private final Paint foodPaint = new Paint();
     private final Paint enemyPaint = new Paint();
     private final Paint hudBgPaint = new Paint();
@@ -48,10 +48,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private float hungerTimer = 0f;
     private final float hungerTickTime = 1.5f;
 
-    // Механика восстановления от еды
+    // Механика восстановления
     private float regenTimer = 0f;
-    private final float regenDuration = 5.0f; // 5 секунд задержки голода и лечения
-    private final float regenRate = 8f; // 8 HP в секунду
+    private final float regenDuration = 5.0f; 
+    private final float regenRate = 8f; 
 
     // Бой
     private int kills = 0;
@@ -83,7 +83,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         
         playerPaint.setColor(Color.parseColor("#4CAF50"));
         
-        // Настройка эффекта лечения (яркая зеленая обводка)
         playerRegenPaint.setColor(Color.parseColor("#B9F6CA")); 
         playerRegenPaint.setStyle(Paint.Style.STROKE);
         playerRegenPaint.setStrokeWidth(8f);
@@ -199,26 +198,31 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private void update(double deltaTime) {
         float dt = (float) deltaTime;
 
-        // 1. Движение игрока
+        // 1. Движение
         float dx = joystick.getDirX();
         float dy = joystick.getDirY();
         playerX += dx * playerSpeed * dt;
         playerY += dy * playerSpeed * dt;
 
-        // 2. Коллизии со стенами
+        // 2. Стены
         if (playerX < 0) playerX = 0;
         if (playerX + playerSize > screenWidth) playerX = screenWidth - playerSize;
         if (playerY < 0) playerY = 0;
         if (playerY + playerSize > screenHeight) playerY = screenHeight - playerSize;
 
-        // 3. Голод и Регенерация (НОВАЯ МЕХАНИКА)
-        if (regenTimer > 0) {
-            // Если мы недавно поели: голод не падает, HP растет
+        // 3. Голод и Регенерация (ОБНОВЛЕНО)
+        // Проверяем: таймер тикает И голод полный
+        boolean isRegenerating = (regenTimer > 0 && currentHunger >= maxHunger);
+
+        if (isRegenerating) {
+            // Голод не падает, HP растет
             regenTimer -= dt;
             currentHp += regenRate * dt;
             if (currentHp > maxHp) currentHp = maxHp;
         } else {
-            // Иначе голод идет вниз как обычно
+            // Иначе голод идет вниз (а таймер сбрасывается, если голод был не полный)
+            if (regenTimer > 0) regenTimer = 0; 
+            
             hungerTimer += dt;
             if (hungerTimer >= hungerTickTime) {
                 hungerTimer -= hungerTickTime;
@@ -253,7 +257,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 e.y += (dirY / dist) * e.speed * dt;
             }
 
-            // Столкновение
             if (playerX < e.x + e.size && playerX + playerSize > e.x &&
                 playerY < e.y + e.size && playerY + playerSize > e.y) {
                 
@@ -281,15 +284,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             isGameOver = true;
         }
 
-        // 7. Подбор еды (Новая механика)
+        // 7. Подбор еды (ОБНОВЛЕНО)
         if (playerX < foodX + foodSize && playerX + playerSize > foodX &&
             playerY < foodY + foodSize && playerY + playerSize > foodY) {
             
             currentHunger += 30f;
-            if (currentHunger > maxHunger) currentHunger = maxHunger;
             
-            // Запускаем таймер регенерации (5 секунд)
-            regenTimer = regenDuration;
+            // Если наелись до полного, включаем таймер
+            if (currentHunger >= maxHunger) {
+                currentHunger = maxHunger;
+                regenTimer = regenDuration;
+            }
             
             spawnFood();
         }
@@ -310,18 +315,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 canvas.drawRect(e.x, e.y, e.x + e.size, e.y + e.size, enemyPaint);
             }
 
-            // Игрок
             canvas.drawRect(playerX, playerY, playerX + playerSize, playerY + playerSize, playerPaint);
             
-            // Если идет регенерация, рисуем ауру вокруг игрока
-            if (regenTimer > 0) {
+            // Отрисовка ауры (только если голод полный и таймер идет)
+            if (regenTimer > 0 && currentHunger >= maxHunger) {
                 canvas.drawRect(playerX - 5, playerY - 5, playerX + playerSize + 5, playerY + playerSize + 5, playerRegenPaint);
             }
 
             joystick.draw(canvas);
-
             drawHud(canvas);
-
             if (isGameOver) drawGameOver(canvas);
 
             holder.unlockCanvasAndPost(canvas);
@@ -339,9 +341,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         float hpPercent = currentHp / maxHp;
         canvas.drawRect(margin, 30, margin + barWidth, 30 + barHeight, hudBgPaint);
         
-        // Если идет лечение, делаем полоску HP светлее
-        Paint currentHpPaint = (regenTimer > 0) ? playerRegenPaint : hpPaint;
-        if (regenTimer > 0) currentHpPaint.setStyle(Paint.Style.FILL); // Чтобы не рисовало только контур
+        // Если идет регенерация, красим бар в яркий цвет
+        Paint currentHpPaint = (regenTimer > 0 && currentHunger >= maxHunger) ? playerRegenPaint : hpPaint;
+        if (regenTimer > 0 && currentHunger >= maxHunger) currentHpPaint.setStyle(Paint.Style.FILL);
 
         canvas.drawRect(margin, 30, margin + (barWidth * hpPercent), 30 + barHeight, currentHpPaint);
         
@@ -404,4 +406,4 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             this.speed = speed;
         }
     }
-    }
+}
