@@ -7,6 +7,8 @@ import android.graphics.Paint;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 public class GameView extends SurfaceView implements SurfaceHolder.Callback, Runnable {
@@ -21,6 +23,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private final Paint gridPaint = new Paint();
     private final Paint playerPaint = new Paint();
     private final Paint foodPaint = new Paint();
+    private final Paint enemyPaint = new Paint();
     private final Paint hudBgPaint = new Paint();
     private final Paint hpPaint = new Paint();
     private final Paint hungerPaint = new Paint();
@@ -42,11 +45,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private float maxHunger = 100f;
     private float currentHunger = 100f;
     private float hungerTimer = 0f;
-    private final float hungerTickTime = 1.5f; // Голод падает на 1 ед. каждые 1.5 секунды
+    private final float hungerTickTime = 1.5f;
+
+    // Бой
+    private int kills = 0;
+    private long playerLastAttackTime = 0; // Время последней атаки игрока
+    private final long attackCooldown = 500; // Игрок бьет раз в 0.5 сек (в миллисекундах)
 
     // Еда
     private float foodX, foodY;
     private final float foodSize = 60f;
+
+    // Враги
+    private List<Enemy> enemies = new ArrayList<>();
+    private float enemySpawnTimer = 0f;
+    private final float enemySpawnInterval = 4f; // Новый враг каждые 4 секунды
 
     // Состояние игры
     private boolean isGameOver = false;
@@ -58,16 +71,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         holder.addCallback(this);
         setFocusable(true);
 
-        // Настройка цветов
         bgPaint.setColor(Color.parseColor("#1A1A1A"));
         gridPaint.setColor(Color.parseColor("#333333"));
         gridPaint.setStrokeWidth(2f);
         playerPaint.setColor(Color.parseColor("#4CAF50"));
-        foodPaint.setColor(Color.parseColor("#FF9800")); // Оранжевый
+        foodPaint.setColor(Color.parseColor("#FF9800"));
+        enemyPaint.setColor(Color.parseColor("#F44336")); // Красный для врагов
         
-        hudBgPaint.setColor(Color.parseColor("#AA000000")); // Полупрозрачный черный
-        hpPaint.setColor(Color.parseColor("#F44336")); // Красный
-        hungerPaint.setColor(Color.parseColor("#FFC107")); // Желтый
+        hudBgPaint.setColor(Color.parseColor("#AA000000"));
+        hpPaint.setColor(Color.parseColor("#F44336"));
+        hungerPaint.setColor(Color.parseColor("#FFC107"));
         
         textPaint.setColor(Color.WHITE);
         textPaint.setTextSize(50f);
@@ -81,9 +94,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         screenWidth = getWidth();
         screenHeight = getHeight();
         joystick.setScreenHeight(screenHeight);
-
         resetGame();
-
         isRunning = true;
         gameThread = new Thread(this);
         gameThread.start();
@@ -96,15 +107,31 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         currentHp = maxHp;
         currentHunger = maxHunger;
         hungerTimer = 0f;
+        kills = 0;
+        enemySpawnTimer = 0f;
+        enemies.clear();
         isGameOver = false;
         
         spawnFood();
     }
 
     private void spawnFood() {
-        // Спавним еду в случайном месте, отступая от краев
         foodX = 100f + random.nextFloat() * (screenWidth - 200f - foodSize);
-        foodY = 200f + random.nextFloat() * (screenHeight - 400f - foodSize); // Отступ сверху для HUD
+        foodY = 200f + random.nextFloat() * (screenHeight - 400f - foodSize);
+    }
+
+    private void spawnEnemy() {
+        // Спавним врага подальше от игрока
+        float eX, eY;
+        float distance;
+        do {
+            eX = 50f + random.nextFloat() * (screenWidth - 100f - 60f);
+            eY = 200f + random.nextFloat() * (screenHeight - 300f - 60f);
+            // Считаем расстояние от игрока
+            distance = (float) Math.hypot(eX - playerX, eY - playerY);
+        } while (distance < 300f); // Не спавним ближе 300 пикселей
+
+        enemies.add(new Enemy(eX, eY, 60f, 50f, 150f)); // Размер 60, HP 50, Скорость 150
     }
 
     @Override
@@ -127,18 +154,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (isGameOver) {
-            // Обработка нажатия на кнопку "Заново"
             if (event.getAction() == MotionEvent.ACTION_DOWN) {
                 float btnX = screenWidth / 2f;
                 float btnY = screenHeight / 2f + 150f;
-                // Простая проверка попадания по кнопке (радиус 150)
                 if (Math.hypot(event.getX() - btnX, event.getY() - btnY) < 200) {
                     resetGame();
                 }
             }
             return true;
         }
-        
         joystick.onTouchEvent(event);
         return true;
     }
@@ -161,11 +185,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     }
 
     private void update(double deltaTime) {
+        float dt = (float) deltaTime;
+
         // 1. Движение игрока
         float dx = joystick.getDirX();
         float dy = joystick.getDirY();
-        playerX += dx * playerSpeed * deltaTime;
-        playerY += dy * playerSpeed * deltaTime;
+        playerX += dx * playerSpeed * dt;
+        playerY += dy * playerSpeed * dt;
 
         // 2. Коллизии со стенами экрана
         if (playerX < 0) playerX = 0;
@@ -173,34 +199,76 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         if (playerY < 0) playerY = 0;
         if (playerY + playerSize > screenHeight) playerY = screenHeight - playerSize;
 
-        // 3. Голод (падает со временем)
-        hungerTimer += deltaTime;
+        // 3. Голод
+        hungerTimer += dt;
         if (hungerTimer >= hungerTickTime) {
             hungerTimer -= hungerTickTime;
             currentHunger -= 1f;
         }
 
-        // 4. Урон от голода (если голод <= 0)
         if (currentHunger <= 0) {
             currentHunger = 0;
-            currentHp -= 2f * (float)deltaTime; // 2 HP в секунду
+            currentHp -= 2f * dt;
         }
 
-        // 5. Проверка на смерть
+        // 4. Спавн врагов
+        enemySpawnTimer += dt;
+        if (enemySpawnTimer >= enemySpawnInterval && enemies.size() < 4) {
+            enemySpawnTimer = 0f;
+            spawnEnemy();
+        }
+
+        // 5. Обновление врагов и бой
+        long currentTime = System.currentTimeMillis();
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy e = enemies.get(i);
+            
+            // Движение врага к игроку
+            float dirX = playerX - e.x;
+            float dirY = playerY - e.y;
+            float dist = (float) Math.hypot(dirX, dirY);
+            
+            if (dist > 0) {
+                e.x += (dirX / dist) * e.speed * dt;
+                e.y += (dirY / dist) * e.speed * dt;
+            }
+
+            // Проверка столкновения (AABB)
+            if (playerX < e.x + e.size && playerX + playerSize > e.x &&
+                playerY < e.y + e.size && playerY + playerSize > e.y) {
+                
+                // Игрок атакует (с задержкой)
+                if (currentTime - playerLastAttackTime >= attackCooldown) {
+                    playerLastAttackTime = currentTime;
+                    e.hp -= 25f; // Игрок наносит 25 урона
+                    
+                    // Если враг убит
+                    if (e.hp <= 0) {
+                        enemies.remove(i);
+                        kills++;
+                        continue; // Враг удален, переходим к следующему
+                    }
+                }
+                
+                // Враг атакует игрока (с задержкой)
+                if (currentTime - e.lastAttackTime >= 1000) {
+                    e.lastAttackTime = currentTime;
+                    currentHp -= 15f; // Враг наносит 15 урона
+                }
+            }
+        }
+
+        // 6. Проверка на смерть
         if (currentHp <= 0) {
             currentHp = 0;
             isGameOver = true;
         }
 
-        // 6. Подбор еды (AABB коллизия)
+        // 7. Подбор еды
         if (playerX < foodX + foodSize && playerX + playerSize > foodX &&
             playerY < foodY + foodSize && playerY + playerSize > foodY) {
-            
-            // Восстанавливаем голод, но не больше максимума
             currentHunger += 30f;
             if (currentHunger > maxHunger) currentHunger = maxHunger;
-            
-            // Спавним новую еду
             spawnFood();
         }
     }
@@ -208,10 +276,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private void draw() {
         Canvas canvas = holder.lockCanvas();
         if (canvas != null) {
-            // Фон
             canvas.drawColor(bgPaint.getColor());
 
-            // Сетка
             int gridSize = 100;
             for (int x = 0; x < screenWidth; x += gridSize) canvas.drawLine(x, 0, x, screenHeight, gridPaint);
             for (int y = 0; y < screenHeight; y += gridSize) canvas.drawLine(0, y, screenWidth, y, gridPaint);
@@ -219,48 +285,54 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             // Еда
             canvas.drawRect(foodX, foodY, foodX + foodSize, foodY + foodSize, foodPaint);
 
+            // Враги
+            for (Enemy e : enemies) {
+                canvas.drawRect(e.x, e.y, e.x + e.size, e.y + e.size, enemyPaint);
+            }
+
             // Игрок
             canvas.drawRect(playerX, playerY, playerX + playerSize, playerY + playerSize, playerPaint);
 
             // Джойстик
             joystick.draw(canvas);
 
-            // HUD (полоски сверху)
+            // HUD
             drawHud(canvas);
 
-            // Экран Game Over
-            if (isGameOver) {
-                drawGameOver(canvas);
-            }
+            if (isGameOver) drawGameOver(canvas);
 
             holder.unlockCanvasAndPost(canvas);
         }
     }
 
     private void drawHud(Canvas canvas) {
-        // Фон для HUD
         canvas.drawRect(0, 0, screenWidth, 120, hudBgPaint);
 
-        float barWidth = screenWidth * 0.4f;
+        float barWidth = screenWidth * 0.35f; // Чуть уже, чтобы влез счет
         float barHeight = 30f;
-        float margin = 40f;
+        float margin = 20f;
 
-        // HP Bar
+        // HP
         float hpPercent = currentHp / maxHp;
-        canvas.drawRect(margin, 30, margin + barWidth, 30 + barHeight, hudBgPaint); // фон
-        canvas.drawRect(margin, 30, margin + (barWidth * hpPercent), 30 + barHeight, hpPaint); // заполнение
+        canvas.drawRect(margin, 30, margin + barWidth, 30 + barHeight, hudBgPaint);
+        canvas.drawRect(margin, 30, margin + (barWidth * hpPercent), 30 + barHeight, hpPaint);
         canvas.drawText("HP", margin + barWidth / 2, 25, textPaint);
 
-        // Hunger Bar
+        // FOOD
         float hungerPercent = currentHunger / maxHunger;
         float hungerX = screenWidth - margin - barWidth;
-        canvas.drawRect(hungerX, 30, hungerX + barWidth, 30 + barHeight, hudBgPaint); // фон
-        canvas.drawRect(hungerX, 30, hungerX + (barWidth * hungerPercent), 30 + barHeight, hungerPaint); // заполнение
+        canvas.drawRect(hungerX, 30, hungerX + barWidth, 30 + barHeight, hudBgPaint);
+        canvas.drawRect(hungerX, 30, hungerX + (barWidth * hungerPercent), 30 + barHeight, hungerPaint);
         canvas.drawText("FOOD", hungerX + barWidth / 2, 25, textPaint);
+
+        // KILLS (по центру)
+        Paint killPaint = new Paint(textPaint);
+        killPaint.setTextSize(60f);
+        killPaint.setColor(Color.parseColor("#FF9800")); // Оранжевый
+        canvas.drawText("" + kills, screenWidth / 2f, 70, killPaint);
     }
 
     private void drawGameOver(Canvas canvas) {
-        // Затемняем экран
         Paint overlay = new Paint();
         overlay.setColor(Color.parseColor("#CC000000"));
         canvas.drawRect(0, 0, screenWidth, screenHeight, overlay);
@@ -271,14 +343,38 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         gameOverText.setTextAlign(Paint.Align.CENTER);
         canvas.drawText("GAME OVER", screenWidth / 2f, screenHeight / 2f - 100, gameOverText);
 
+        // Вывод убийств на экране смерти
+        Paint scoreText = new Paint();
+        scoreText.setColor(Color.WHITE);
+        scoreText.setTextSize(60f);
+        scoreText.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText("Kills: " + kills, screenWidth / 2f, screenHeight / 2f, scoreText);
+
+        // Кнопка рестарта
         Paint restartText = new Paint();
-        restartText.setColor(Color.WHITE);
-        restartText.setTextSize(60f);
+        restartText.setColor(Color.parseColor("#4CAF50"));
+        restartText.setTextSize(70f);
         restartText.setTextAlign(Paint.Align.CENTER);
         
-        // Кнопка "Заново"
         float btnX = screenWidth / 2f;
         float btnY = screenHeight / 2f + 150f;
         canvas.drawText("[ RESTART ]", btnX, btnY, restartText);
     }
-            }
+
+    // Внутренний класс для врага
+    private class Enemy {
+        float x, y;
+        float size;
+        float hp;
+        float speed;
+        long lastAttackTime = 0; // Время последней атаки врага
+
+        Enemy(float x, float y, float size, float hp, float speed) {
+            this.x = x;
+            this.y = y;
+            this.size = size;
+            this.hp = hp;
+            this.speed = speed;
+        }
+    }
+    }
