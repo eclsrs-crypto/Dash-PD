@@ -1,17 +1,26 @@
 package com.dashpd.game;
 
 import android.os.Bundle;
-import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class MainActivity extends AppCompatActivity {
+    private GameView gameView;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        TextView tv = new TextView(this);
-        tv.setText("Hello, Dash PD!");
-        tv.setTextSize(32f);
-        tv.setGravity(android.view.Gravity.CENTER);
-        setContentView(tv);
+        gameView = new GameView(this);
+        setContentView(gameView);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // Пауза (пока просто ничего не делаем, поток сам остановится через surfaceDestroyed)
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
     }
 }
