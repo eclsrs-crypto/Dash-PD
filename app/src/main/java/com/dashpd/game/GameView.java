@@ -8,6 +8,8 @@ import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Queue;
@@ -20,17 +22,33 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private final SurfaceHolder holder;
     private final Random random = new Random();
 
-    // Размеры и сетка
+    // Константы мира
+    private final int TILE_SIZE = 120;
+    private final int GRID_SIZE = 5; 
+    private final int ROOM_TILES = 9; 
+    private final int STEP = ROOM_TILES + 1; 
+    
     private int screenWidth;
     private int screenHeight;
-    private final int TILE_SIZE = 100;
-    private int cols, rows;
-    private int[][] map; // 0 - пусто, 1 - стена
+    
+    // Мир и комнаты
+    private int worldCols, worldRows;
+    private int[][] worldMap; 
+    private boolean[][] roomGrid; 
+    private boolean[][] isDoorTile; // Где находятся двери
+    private boolean[][] roomCleared; // Зачищена ли комната
+    private boolean[][] roomLocked; // Заперта ли комната
+    private int[][] roomEnemyCount; // Сколько врагов изначально в комнате
+    
+    private int currentRoomR = -1, currentRoomC = -1;
+    private float cameraX, cameraY;
 
     // Кисти
     private final Paint bgPaint = new Paint();
     private final Paint gridPaint = new Paint();
     private final Paint wallPaint = new Paint();
+    private final Paint doorPaint = new Paint();
+    private final Paint lockedDoorPaint = new Paint();
     private final Paint playerPaint = new Paint();
     private final Paint playerRegenPaint = new Paint(); 
     private final Paint foodPaint = new Paint();
@@ -54,7 +72,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private float hungerTimer = 0f;
     private final float hungerTickTime = 1.5f;
 
-    // Механика восстановления
     private float regenTimer = 0f;
     private final float regenDuration = 5.0f; 
     private final float regenRate = 8f; 
@@ -70,8 +87,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
     // Враги
     private List<Enemy> enemies = new ArrayList<>();
-    private float enemySpawnTimer = 0f;
-    private final float enemySpawnInterval = 4f;
 
     // Состояние игры
     private boolean isGameOver = false;
@@ -88,8 +103,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         gridPaint.setStrokeWidth(1f);
         
         wallPaint.setColor(Color.parseColor("#4A4A4A"));
+        doorPaint.setColor(Color.parseColor("#8B4513")); // Коричневая дверь
+        lockedDoorPaint.setColor(Color.parseColor("#B71C1C")); // Красная запертая дверь
+
         playerPaint.setColor(Color.parseColor("#4CAF50"));
-        
         playerRegenPaint.setColor(Color.parseColor("#B9F6CA")); 
         playerRegenPaint.setStyle(Paint.Style.STROKE);
         playerRegenPaint.setStrokeWidth(8f);
@@ -114,10 +131,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         screenHeight = getHeight();
         joystick.setScreenHeight(screenHeight);
         
-        cols = screenWidth / TILE_SIZE + 1;
-        rows = screenHeight / TILE_SIZE + 1;
-        map = new int[rows][cols];
-
         resetGame();
         isRunning = true;
         gameThread = new Thread(this);
@@ -125,37 +138,127 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     }
 
     private void resetGame() {
-        generateMap();
+        generateDungeon();
         
-        int startCol = cols / 2;
-        int startRow = rows / 2;
-        while (map[startRow][startCol] == 1) {
-            startCol = random.nextInt(cols);
-            startRow = random.nextInt(rows);
-        }
+        int startR = 2, startC = 2;
+        playerX = (startC * STEP + 1 + ROOM_TILES / 2f) * TILE_SIZE;
+        playerY = (startR * STEP + 1 + ROOM_TILES / 2f) * TILE_SIZE;
         
-        playerX = startCol * TILE_SIZE + (TILE_SIZE - playerSize) / 2f;
-        playerY = startRow * TILE_SIZE + (TILE_SIZE - playerSize) / 2f;
+        currentRoomR = startR;
+        currentRoomC = startC;
         
         currentHp = maxHp;
         currentHunger = maxHunger;
         hungerTimer = 0f;
         regenTimer = 0f;
         kills = 0;
-        enemySpawnTimer = 0f;
         enemies.clear();
         isGameOver = false;
         
         spawnFood();
     }
 
-    private void generateMap() {
-        for (int r = 0; r < rows; r++) {
-            for (int c = 0; c < cols; c++) {
-                if (r == 0 || r == rows - 1 || c == 0 || c == cols - 1) {
-                    map[r][c] = 1;
-                } else {
-                    map[r][c] = (random.nextFloat() < 0.18f) ? 1 : 0;
+    private void generateDungeon() {
+        int targetRooms = 4 + random.nextInt(5); 
+        roomGrid = new boolean[GRID_SIZE][GRID_SIZE];
+        roomCleared = new boolean[GRID_SIZE][GRID_SIZE];
+        roomLocked = new boolean[GRID_SIZE][GRID_SIZE];
+        roomEnemyCount = new int[GRID_SIZE][GRID_SIZE];
+        
+        int startR = 2, startC = 2;
+        roomGrid[startR][startC] = true;
+        roomCleared[startR][startC] = true; // Стартовая комната всегда пуста
+        
+        Queue<int[]> q = new LinkedList<>();
+        q.add(new int[]{startR, startC});
+        int count = 1;
+        
+        int[][] dirs = {{0,1}, {0,-1}, {1,0}, {-1,0}};
+        
+        while (count < targetRooms && !q.isEmpty()) {
+            int[] curr = q.poll();
+            List<int[]> shuffledDirs = new ArrayList<>(Arrays.asList(dirs));
+            Collections.shuffle(shuffledDirs, random);
+            
+            for (int[] d : shuffledDirs) {
+                int nr = curr[0] + d[0];
+                int nc = curr[1] + d[1];
+                
+                if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && !roomGrid[nr][nc]) {
+                    roomGrid[nr][nc] = true;
+                    q.add(new int[]{nr, nc});
+                    
+                    // Задаем количество врагов (0-9) для новой комнаты
+                    roomEnemyCount[nr][nc] = random.nextInt(10);
+                    if (roomEnemyCount[nr][nc] == 0) roomCleared[nr][nc] = true; // Если 0 врагов, комната уже чиста
+                    
+                    count++;
+                    if (count >= targetRooms) break;
+                }
+            }
+        }
+        
+        worldCols = GRID_SIZE * STEP + 1;
+        worldRows = GRID_SIZE * STEP + 1;
+        worldMap = new int[worldRows][worldCols];
+        isDoorTile = new boolean[worldRows][worldCols];
+        
+        for (int r = 0; r < worldRows; r++) {
+            for (int c = 0; c < worldCols; c++) {
+                worldMap[r][c] = 1;
+            }
+        }
+        
+        for (int r = 0; r < GRID_SIZE; r++) {
+            for (int c = 0; c < GRID_SIZE; c++) {
+                if (roomGrid[r][c]) {
+                    int startTileR = r * STEP + 1;
+                    int startTileC = c * STEP + 1;
+                    
+                    for (int tr = 0; tr < ROOM_TILES; tr++) {
+                        for (int tc = 0; tc < ROOM_TILES; tc++) {
+                            worldMap[startTileR + tr][startTileC + tc] = 0;
+                        }
+                    }
+                    
+                    int doorR = startTileR + ROOM_TILES / 2;
+                    int doorC = startTileC + ROOM_TILES / 2;
+                    
+                    if (c + 1 < GRID_SIZE && roomGrid[r][c+1]) {
+                        worldMap[doorR][startTileC + ROOM_TILES] = 0; 
+                        isDoorTile[doorR][startTileC + ROOM_TILES] = true;
+                    }
+                    if (r + 1 < GRID_SIZE && roomGrid[r+1][c]) {
+                        worldMap[startTileR + ROOM_TILES][doorC] = 0; 
+                        isDoorTile[startTileR + ROOM_TILES][doorC] = true;
+                    }
+                    if (c - 1 >= 0 && roomGrid[r][c-1]) {
+                        worldMap[doorR][startTileC - 1] = 0; 
+                        isDoorTile[doorR][startTileC - 1] = true;
+                    }
+                    if (r - 1 >= 0 && roomGrid[r-1][c]) {
+                        worldMap[startTileR - 1][doorC] = 0; 
+                        isDoorTile[startTileR - 1][doorC] = true;
+                    }
+                }
+            }
+        }
+    }
+
+    private void spawnRoomEnemies(int roomR, int roomC, int count) {
+        for (int i = 0; i < count; i++) {
+            int tr, tc;
+            while (true) {
+                tr = roomR * STEP + 1 + random.nextInt(ROOM_TILES);
+                tc = roomC * STEP + 1 + random.nextInt(ROOM_TILES);
+                
+                float eX = tc * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
+                float eY = tr * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
+                
+                // Не спавним прямо на игроке (минимум 2 клетки)
+                if (worldMap[tr][tc] == 0 && Math.hypot(eX - playerX, eY - playerY) > TILE_SIZE * 2) {
+                    enemies.add(new Enemy(eX, eY, 60f, 50f, 150f));
+                    break;
                 }
             }
         }
@@ -163,33 +266,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
     private void spawnFood() {
         int c, r;
-        do {
-            c = 1 + random.nextInt(cols - 2);
-            r = 1 + random.nextInt(rows - 2);
-        } while (map[r][c] == 1);
-
+        while (true) {
+            int roomC = random.nextInt(GRID_SIZE);
+            int roomR = random.nextInt(GRID_SIZE);
+            if (!roomGrid[roomR][roomC]) continue;
+            
+            c = roomC * STEP + 1 + random.nextInt(ROOM_TILES);
+            r = roomR * STEP + 1 + random.nextInt(ROOM_TILES);
+            
+            if (worldMap[r][c] == 0 && !isDoorTile[r][c]) break;
+        }
         foodX = c * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
         foodY = r * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
-    }
-
-    private void spawnEnemy() {
-        int c, r;
-        float playerCenterX = playerX + playerSize / 2f;
-        float playerCenterY = playerY + playerSize / 2f;
-        
-        do {
-            c = 1 + random.nextInt(cols - 2);
-            r = 1 + random.nextInt(rows - 2);
-            float eX = c * TILE_SIZE + TILE_SIZE / 2f;
-            float eY = r * TILE_SIZE + TILE_SIZE / 2f;
-            if (map[r][c] == 0 && Math.hypot(eX - playerCenterX, eY - playerCenterY) >= 300f) {
-                break;
-            }
-        } while (true);
-
-        float eX = c * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
-        float eY = r * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
-        enemies.add(new Enemy(eX, eY, 60f, 50f, 150f));
     }
 
     private boolean isCollidingWithWall(float x, float y, float size) {
@@ -198,26 +286,30 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         int startRow = (int) (y / TILE_SIZE);
         int endRow = (int) ((y + size) / TILE_SIZE);
 
-        if (startCol < 0 || endCol >= cols || startRow < 0 || endRow >= rows) return true;
+        if (startCol < 0 || endCol >= worldCols || startRow < 0 || endRow >= worldRows) return true;
 
         for (int r = startRow; r <= endRow; r++) {
             for (int c = startCol; c <= endCol; c++) {
-                if (map[r][c] == 1) return true;
+                if (worldMap[r][c] == 1) return true;
+                
+                // Если текущая комната заперта, двери становятся стенами
+                if (isDoorTile[r][c] && currentRoomR != -1 && roomLocked[currentRoomR][currentRoomC]) {
+                    return true;
+                }
             }
         }
         return false;
     }
 
-    // АЛГОРИТМ BFS ДЛЯ ПОИСКА ПУТИ
     private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         if (startR == targetR && startC == targetC) return null;
-        if (startR < 0 || startR >= rows || startC < 0 || startC >= cols) return null;
-        if (targetR < 0 || targetR >= rows || targetC < 0 || targetC >= cols) return null;
-        if (map[startR][startC] == 1 || map[targetR][targetC] == 1) return null;
+        if (startR < 0 || startR >= worldRows || startC < 0 || startC >= worldCols) return null;
+        if (targetR < 0 || targetR >= worldRows || targetC < 0 || targetC >= worldCols) return null;
+        if (worldMap[startR][startC] == 1 || worldMap[targetR][targetC] == 1) return null;
 
-        boolean[][] visited = new boolean[rows][cols];
-        int[][] parentR = new int[rows][cols];
-        int[][] parentC = new int[rows][cols];
+        boolean[][] visited = new boolean[worldRows][worldCols];
+        int[][] parentR = new int[worldRows][worldCols];
+        int[][] parentC = new int[worldRows][worldCols];
         
         Queue<int[]> queue = new LinkedList<>();
         queue.add(new int[]{startR, startC});
@@ -241,7 +333,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 int nr = r + dr[i];
                 int nc = c + dc[i];
                 
-                if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && !visited[nr][nc] && map[nr][nc] == 0) {
+                // BFS тоже не должен ходить через закрытые двери
+                boolean isLockedDoor = isDoorTile[nr][nc] && roomLocked[currentRoomR][currentRoomC];
+                
+                if (nr >= 0 && nr < worldRows && nc >= 0 && nc < worldCols 
+                    && !visited[nr][nc] && worldMap[nr][nc] == 0 && !isLockedDoor) {
                     visited[nr][nc] = true;
                     parentR[nr][nc] = r;
                     parentC[nr][nc] = c;
@@ -250,9 +346,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
         }
         
-        if (!found) return null; // Путь не найден
+        if (!found) return null; 
         
-        // Идем от цели обратно к старту, чтобы найти первый шаг
         int currR = targetR;
         int currC = targetC;
         while (true) {
@@ -329,6 +424,42 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         float nextY = playerY + dy * playerSpeed * dt;
         if (!isCollidingWithWall(playerX, nextY, playerSize)) playerY = nextY;
 
+        // --- ЛОГИКА КОМНАТ ---
+        int newRoomC = (int) ((playerX + playerSize / 2) / (TILE_SIZE * STEP));
+        int newRoomR = (int) ((playerY + playerSize / 2) / (TILE_SIZE * STEP));
+
+        // Игрок вошел в новую комнату
+        if (newRoomR != currentRoomR || newRoomC != currentRoomC) {
+            currentRoomR = newRoomR;
+            currentRoomC = newRoomC;
+            
+            if (currentRoomR >= 0 && currentRoomR < GRID_SIZE && currentRoomC >= 0 && currentRoomC < GRID_SIZE) {
+                if (roomGrid[currentRoomR][currentRoomC] && !roomCleared[currentRoomR][currentRoomC]) {
+                    // Запираем комнату и спавним врагов
+                    roomLocked[currentRoomR][currentRoomC] = true;
+                    spawnRoomEnemies(currentRoomR, currentRoomC, roomEnemyCount[currentRoomR][currentRoomC]);
+                }
+            }
+        }
+
+        // Проверка на зачистку комнаты
+        if (currentRoomR != -1 && roomLocked[currentRoomR][currentRoomC] && enemies.isEmpty()) {
+            roomLocked[currentRoomR][currentRoomC] = false;
+            roomCleared[currentRoomR][currentRoomC] = true;
+        }
+        // ---------------------
+
+        // Камера
+        cameraX = playerX + playerSize / 2f - screenWidth / 2f;
+        cameraY = playerY + playerSize / 2f - screenHeight / 2f;
+        
+        if (cameraX < 0) cameraX = 0;
+        if (cameraY < 0) cameraY = 0;
+        float maxCamX = worldCols * TILE_SIZE - screenWidth;
+        float maxCamY = worldRows * TILE_SIZE - screenHeight;
+        if (cameraX > maxCamX) cameraX = maxCamX;
+        if (cameraY > maxCamY) cameraY = maxCamY;
+
         // Голод и Регенерация
         boolean isRegenerating = (regenTimer > 0 && currentHunger >= maxHunger);
 
@@ -350,19 +481,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             currentHp -= 2f * dt;
         }
 
-        // Спавн
-        enemySpawnTimer += dt;
-        if (enemySpawnTimer >= enemySpawnInterval && enemies.size() < 5) {
-            enemySpawnTimer = 0f;
-            spawnEnemy();
-        }
-
-        // Враги и бой
+        // Враги
         long currentTime = System.currentTimeMillis();
         for (int i = enemies.size() - 1; i >= 0; i--) {
             Enemy e = enemies.get(i);
             
-            // ОБНОВЛЕННЫЙ ИИ С PATHFINDING
             e.pathTimer += dt;
             if (e.pathTimer >= 0.3f) {
                 e.pathTimer = 0f;
@@ -376,13 +499,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                     e.targetR = nextStep[0];
                     e.targetC = nextStep[1];
                 } else {
-                    e.targetR = -1; // Если пути нет (например, застряли)
+                    e.targetR = -1;
                     e.targetC = -1;
                 }
             }
             
             if (e.targetR != -1 && e.targetC != -1) {
-                // Движение по найденному пути
                 float targetX = e.targetC * TILE_SIZE + TILE_SIZE / 2f;
                 float targetY = e.targetR * TILE_SIZE + TILE_SIZE / 2f;
                 
@@ -397,7 +519,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                     float moveX = (dirX / dist) * e.speed * dt;
                     float moveY = (dirY / dist) * e.speed * dt;
                     
-                    // Ограничитель, чтобы не проскочить центр клетки
                     if (Math.abs(moveX) > Math.abs(dirX)) moveX = dirX;
                     if (Math.abs(moveY) > Math.abs(dirY)) moveY = dirY;
                     
@@ -405,7 +526,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                     e.y += moveY;
                 }
             } else {
-                // Запасной вариант (движение напрямую)
+                // Запасной вариант (если пути нет, идем напрямую)
                 float dirX = playerX - e.x;
                 float dirY = playerY - e.y;
                 float dist = (float) Math.hypot(dirX, dirY);
@@ -423,153 +544,4 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             if (playerX < e.x + e.size && playerX + playerSize > e.x &&
                 playerY < e.y + e.size && playerY + playerSize > e.y) {
                 
-                if (currentTime - playerLastAttackTime >= attackCooldown) {
-                    playerLastAttackTime = currentTime;
-                    e.hp -= 25f;
-                    
-                    if (e.hp <= 0) {
-                        enemies.remove(i);
-                        kills++;
-                        continue;
-                    }
-                }
-                
-                if (currentTime - e.lastAttackTime >= 1000) {
-                    e.lastAttackTime = currentTime;
-                    currentHp -= 15f;
-                }
-            }
-        }
-
-        // Смерть
-        if (currentHp <= 0) {
-            currentHp = 0;
-            isGameOver = true;
-        }
-
-        // Подбор еды
-        if (playerX < foodX + foodSize && playerX + playerSize > foodX &&
-            playerY < foodY + foodSize && playerY + playerSize > foodY) {
-            
-            currentHunger += 30f;
-            if (currentHunger >= maxHunger) {
-                currentHunger = maxHunger;
-                regenTimer = regenDuration;
-            }
-            spawnFood();
-        }
-    }
-
-    private void draw() {
-        Canvas canvas = holder.lockCanvas();
-        if (canvas != null) {
-            canvas.drawColor(bgPaint.getColor());
-
-            for (int x = 0; x < screenWidth; x += TILE_SIZE) canvas.drawLine(x, 0, x, screenHeight, gridPaint);
-            for (int y = 0; y < screenHeight; y += TILE_SIZE) canvas.drawLine(0, y, screenWidth, y, gridPaint);
-
-            for (int r = 0; r < rows; r++) {
-                for (int c = 0; c < cols; c++) {
-                    if (map[r][c] == 1) {
-                        canvas.drawRect(c * TILE_SIZE, r * TILE_SIZE, (c + 1) * TILE_SIZE, (r + 1) * TILE_SIZE, wallPaint);
-                    }
-                }
-            }
-
-            canvas.drawRect(foodX, foodY, foodX + foodSize, foodY + foodSize, foodPaint);
-
-            for (Enemy e : enemies) {
-                canvas.drawRect(e.x, e.y, e.x + e.size, e.y + e.size, enemyPaint);
-            }
-
-            canvas.drawRect(playerX, playerY, playerX + playerSize, playerY + playerSize, playerPaint);
-            if (regenTimer > 0 && currentHunger >= maxHunger) {
-                canvas.drawRect(playerX - 5, playerY - 5, playerX + playerSize + 5, playerY + playerSize + 5, playerRegenPaint);
-            }
-
-            joystick.draw(canvas);
-            drawHud(canvas);
-            if (isGameOver) drawGameOver(canvas);
-
-            holder.unlockCanvasAndPost(canvas);
-        }
-    }
-
-    private void drawHud(Canvas canvas) {
-        canvas.drawRect(0, 0, screenWidth, 120, hudBgPaint);
-
-        float barWidth = screenWidth * 0.35f;
-        float barHeight = 30f;
-        float margin = 20f;
-
-        float hpPercent = currentHp / maxHp;
-        canvas.drawRect(margin, 30, margin + barWidth, 30 + barHeight, hudBgPaint);
-        
-        Paint currentHpPaint = (regenTimer > 0 && currentHunger >= maxHunger) ? playerRegenPaint : hpPaint;
-        if (regenTimer > 0 && currentHunger >= maxHunger) currentHpPaint.setStyle(Paint.Style.FILL);
-
-        canvas.drawRect(margin, 30, margin + (barWidth * hpPercent), 30 + barHeight, currentHpPaint);
-        
-        textPaint.setTextSize(50f);
-        canvas.drawText("HP", margin + barWidth / 2, 25, textPaint);
-
-        float hungerPercent = currentHunger / maxHunger;
-        float hungerX = screenWidth - margin - barWidth;
-        canvas.drawRect(hungerX, 30, hungerX + barWidth, 30 + barHeight, hudBgPaint);
-        canvas.drawRect(hungerX, 30, hungerX + (barWidth * hungerPercent), 30 + barHeight, hungerPaint);
-        canvas.drawText("FOOD", hungerX + barWidth / 2, 25, textPaint);
-
-        Paint killPaint = new Paint(textPaint);
-        killPaint.setTextSize(60f);
-        killPaint.setColor(Color.parseColor("#FF9800"));
-        canvas.drawText("" + kills, screenWidth / 2f, 70, killPaint);
-    }
-
-    private void drawGameOver(Canvas canvas) {
-        Paint overlay = new Paint();
-        overlay.setColor(Color.parseColor("#CC000000"));
-        canvas.drawRect(0, 0, screenWidth, screenHeight, overlay);
-
-        Paint gameOverText = new Paint();
-        gameOverText.setColor(Color.RED);
-        gameOverText.setTextSize(100f);
-        gameOverText.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText("GAME OVER", screenWidth / 2f, screenHeight / 2f - 100, gameOverText);
-
-        Paint scoreText = new Paint();
-        scoreText.setColor(Color.WHITE);
-        scoreText.setTextSize(60f);
-        scoreText.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText("Kills: " + kills, screenWidth / 2f, screenHeight / 2f, scoreText);
-
-        Paint restartText = new Paint();
-        restartText.setColor(Color.parseColor("#4CAF50"));
-        restartText.setTextSize(70f);
-        restartText.setTextAlign(Paint.Align.CENTER);
-        
-        float btnX = screenWidth / 2f;
-        float btnY = screenHeight / 2f + 150f;
-        canvas.drawText("[ RESTART ]", btnX, btnY, restartText);
-    }
-
-    private class Enemy {
-        float x, y;
-        float size;
-        float hp;
-        float speed;
-        long lastAttackTime = 0;
-        
-        // Переменные для ИИ
-        float pathTimer = 0f;
-        int targetR = -1;
-        int targetC = -1;
-
-        Enemy(float x, float y, float size, float hp, float speed) {
-            this.x = x;
-            this.y = y;
-            this.size = size;
-            this.hp = hp;
-            this.speed = speed;
-        }
-    }
-                                                   }
+              
