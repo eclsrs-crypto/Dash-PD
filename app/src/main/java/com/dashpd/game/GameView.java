@@ -1,5 +1,6 @@
 package com.dashpd.game;
 
+// --- ИМПОРТЫ ---
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -17,30 +18,34 @@ import java.util.Random;
 
 public class GameView extends SurfaceView implements SurfaceHolder.Callback, Runnable {
 
+    // --- СИСТЕМНЫЕ ПЕРЕМЕННЫЕ ---
     private Thread gameThread;
     private boolean isRunning = false;
     private final SurfaceHolder holder;
     private final Random random = new Random();
 
-    private final int TILE_SIZE = 120;
-    private final int GRID_SIZE = 5; 
-    private final int ROOM_TILES = 9; 
-    private final int STEP = ROOM_TILES + 1; 
+    // --- КОНСТАНТЫ МИРА ---
+    private final int TILE_SIZE = 120; // Размер одного квадрата карты в пикселях
+    private final int GRID_SIZE = 5;   // Сетка комнат 5x5
+    private final int ROOM_TILES = 9;  // Размер комнаты 9x9 тайлов
+    private final int STEP = ROOM_TILES + 1; // Шаг между комнатами (9 тайлов комнаты + 1 тайл стены/двери)
     
     private int screenWidth;
     private int screenHeight;
     
+    // --- ПЕРЕМЕННЫЕ КАРТЫ И КОМНАТ ---
     private int worldCols, worldRows;
-    private int[][] worldMap; 
-    private boolean[][] roomGrid; 
-    private boolean[][] isDoorTile; 
-    private boolean[][] roomCleared; 
-    private boolean[][] roomLocked; 
-    private int[][] roomEnemyCount; 
+    private int[][] worldMap;            // 1 - стена, 0 - пол
+    private boolean[][] roomGrid;        // true - здесь есть комната
+    private boolean[][] isDoorTile;      // true - этот тайл является дверью
+    private boolean[][] roomCleared;     // true - комната зачищена
+    private boolean[][] roomLocked;      // true - двери комнаты заперты
+    private int[][] roomEnemyCount;      // Сколько врагов заспавнить в комнате
     
-    private int currentRoomR = -1, currentRoomC = -1;
-    private float cameraX, cameraY;
+    private int currentRoomR = -1, currentRoomC = -1; // В какой комнате сейчас игрок
+    private float cameraX, cameraY;      // Позиция камеры
 
+    // --- НАСТРОЙКИ ОТРИСОВКИ (КИСТИ) ---
     private final Paint bgPaint = new Paint();
     private final Paint gridPaint = new Paint();
     private final Paint wallPaint = new Paint();
@@ -55,47 +60,56 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private final Paint hungerPaint = new Paint();
     private final Paint textPaint = new Paint();
 
+    // --- ПЕРЕМЕННЫЕ ИГРОКА ---
     private float playerX = 0f;
     private float playerY = 0f;
     private final float playerSize = 80f;
     private final float playerSpeed = 300f;
 
+    // --- ХАРАКТЕРИСТИКИ ВЫЖИВАНИЯ ---
     private float maxHp = 100f;
     private float currentHp = 100f;
     private float maxHunger = 100f;
     private float currentHunger = 100f;
     private float hungerTimer = 0f;
-    private final float hungerTickTime = 1.5f;
+    private final float hungerTickTime = 1.5f; // Как часто падает голод
 
+    // --- МЕХАНИКА ВОССТАНОВЛЕНИЯ ---
     private float regenTimer = 0f;
     private final float regenDuration = 5.0f; 
     private final float regenRate = 8f; 
 
+    // --- БОЙ И ИГРОВОЙ ПРОЦЕСС ---
     private int kills = 0;
     private long playerLastAttackTime = 0;
-    private final long attackCooldown = 500;
+    private final long attackCooldown = 500; // Задержка между ударами игрока
 
+    // --- ЕДА ---
     private float foodX, foodY;
     private final float foodSize = 60f;
 
+    // --- СПИСОК ВРАГОВ ---
     private List<Enemy> enemies = new ArrayList<>();
 
+    // --- СОСТОЯНИЕ ---
     private boolean isGameOver = false;
     private Joystick joystick;
 
+    // --- КОНСТРУКТОР ---
     public GameView(Context context) {
         super(context);
         holder = getHolder();
         holder.addCallback(this);
         setFocusable(true);
 
+        // Настройка цветов
         bgPaint.setColor(Color.parseColor("#1A1A1A"));
         gridPaint.setColor(Color.parseColor("#2A2A2A"));
         gridPaint.setStrokeWidth(1f);
         
         wallPaint.setColor(Color.parseColor("#4A4A4A"));
-        doorPaint.setColor(Color.parseColor("#8B4513")); 
-        lockedDoorPaint.setColor(Color.parseColor("#B71C1C")); 
+        doorPaint.setColor(Color.parseColor("#8B4513")); // Коричневая дверь
+        lockedDoorPaint.setColor(Color.parseColor("#B71C1C")); // Красная запертая дверь
 
         playerPaint.setColor(Color.parseColor("#4CAF50"));
         playerRegenPaint.setColor(Color.parseColor("#B9F6CA")); 
@@ -116,6 +130,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         joystick = new Joystick();
     }
 
+    // --- ЖИЗНЕННЫЙ ЦИКЛ SURFACEVIEW ---
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         screenWidth = getWidth();
@@ -126,7 +141,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         isRunning = true;
         gameThread = new Thread(this);
         gameThread.start();
-}private void resetGame() {
+    }// --- СБРОС ИГРЫ ---
+private void resetGame() {
     generateDungeon();
     
     int startR = 2, startC = 2;
@@ -147,8 +163,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     spawnFood();
 }
 
+// --- ГЕНЕРАЦИЯ ПОДЗЕМЕЛЬЯ ---
 private void generateDungeon() {
-    int targetRooms = 4 + random.nextInt(5); 
+    int targetRooms = 4 + random.nextInt(5); // От 4 до 8 комнат
     roomGrid = new boolean[GRID_SIZE][GRID_SIZE];
     roomCleared = new boolean[GRID_SIZE][GRID_SIZE];
     roomLocked = new boolean[GRID_SIZE][GRID_SIZE];
@@ -156,7 +173,7 @@ private void generateDungeon() {
     
     int startR = 2, startC = 2;
     roomGrid[startR][startC] = true;
-    roomCleared[startR][startC] = true; 
+    roomCleared[startR][startC] = true; // Стартовая комната всегда пуста
     
     Queue<int[]> q = new LinkedList<>();
     q.add(new int[]{startR, startC});
@@ -164,6 +181,7 @@ private void generateDungeon() {
     
     int[][] dirs = {{0,1}, {0,-1}, {1,0}, {-1,0}};
     
+    // Случайно разрастаем граф комнат
     while (count < targetRooms && !q.isEmpty()) {
         int[] curr = q.poll();
         List<int[]> shuffledDirs = new ArrayList<>(Arrays.asList(dirs));
@@ -177,7 +195,7 @@ private void generateDungeon() {
                 roomGrid[nr][nc] = true;
                 q.add(new int[]{nr, nc});
                 
-                roomEnemyCount[nr][nc] = random.nextInt(10);
+                roomEnemyCount[nr][nc] = random.nextInt(10); // 0-9 врагов
                 if (roomEnemyCount[nr][nc] == 0) roomCleared[nr][nc] = true; 
                 
                 count++;
@@ -191,18 +209,21 @@ private void generateDungeon() {
     worldMap = new int[worldRows][worldCols];
     isDoorTile = new boolean[worldRows][worldCols];
     
+    // Заполняем всё стенами
     for (int r = 0; r < worldRows; r++) {
         for (int c = 0; c < worldCols; c++) {
             worldMap[r][c] = 1;
         }
     }
     
+    // Вырезаем комнаты и создаем двери
     for (int r = 0; r < GRID_SIZE; r++) {
         for (int c = 0; c < GRID_SIZE; c++) {
             if (roomGrid[r][c]) {
                 int startTileR = r * STEP + 1;
                 int startTileC = c * STEP + 1;
                 
+                // Пол внутри комнаты
                 for (int tr = 0; tr < ROOM_TILES; tr++) {
                     for (int tc = 0; tc < ROOM_TILES; tc++) {
                         worldMap[startTileR + tr][startTileC + tc] = 0;
@@ -212,6 +233,7 @@ private void generateDungeon() {
                 int doorR = startTileR + ROOM_TILES / 2;
                 int doorC = startTileC + ROOM_TILES / 2;
                 
+                // Соединяем двери с соседними комнатами
                 if (c + 1 < GRID_SIZE && roomGrid[r][c+1]) {
                     worldMap[doorR][startTileC + ROOM_TILES] = 0; 
                     isDoorTile[doorR][startTileC + ROOM_TILES] = true;
@@ -233,6 +255,7 @@ private void generateDungeon() {
     }
 }
 
+// --- СПАВН ВРАГОВ В КОМНАТЕ ---
 private void spawnRoomEnemies(int roomR, int roomC, int count) {
     for (int i = 0; i < count; i++) {
         int tr, tc;
@@ -243,6 +266,7 @@ private void spawnRoomEnemies(int roomR, int roomC, int count) {
             float eX = tc * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
             float eY = tr * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
             
+            // Не спавним врага слишком близко к игроку
             if (worldMap[tr][tc] == 0 && Math.hypot(eX - playerX, eY - playerY) > TILE_SIZE * 2) {
                 enemies.add(new Enemy(eX, eY, 60f, 50f, 150f));
                 break;
@@ -251,6 +275,7 @@ private void spawnRoomEnemies(int roomR, int roomC, int count) {
     }
 }
 
+// --- СПАВН ЕДЫ ---
 private void spawnFood() {
     int c, r;
     while (true) {
@@ -267,6 +292,7 @@ private void spawnFood() {
     foodY = r * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
 }
 
+// --- КОЛЛИЗИИ СО СТЕНАМИ ---
 private boolean isCollidingWithWall(float x, float y, float size) {
     int startCol = (int) (x / TILE_SIZE);
     int endCol = (int) ((x + size) / TILE_SIZE);
@@ -279,6 +305,7 @@ private boolean isCollidingWithWall(float x, float y, float size) {
         for (int c = startCol; c <= endCol; c++) {
             if (worldMap[r][c] == 1) return true;
             
+            // Если дверь заперта, она работает как стена
             if (isDoorTile[r][c] && currentRoomR != -1 && currentRoomC != -1 && roomLocked[currentRoomR][currentRoomC]) {
                 return true;
             }
@@ -287,6 +314,7 @@ private boolean isCollidingWithWall(float x, float y, float size) {
     return false;
 }
 
+// --- АЛГОРИТМ BFS (ПОИСК ПУТИ ДЛЯ ВРАГОВ) ---
 private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
     if (startR == targetR && startC == targetC) return null;
     if (startR < 0 || startR >= worldRows || startC < 0 || startC >= worldCols) return null;
@@ -319,6 +347,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
             int nr = r + dr[i];
             int nc = c + dc[i];
             
+            // Враги не ищут путь через закрытые двери
             boolean isLockedDoor = isDoorTile[nr][nc] && currentRoomR != -1 && currentRoomC != -1 && roomLocked[currentRoomR][currentRoomC];
             
             if (nr >= 0 && nr < worldRows && nc >= 0 && nc < worldCols 
@@ -344,13 +373,15 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         currR = pR;
         currC = pC;
     }
-               }    @Override
+                    }    // --- ОБРАБОТКА ИЗМЕНЕНИЯ РАЗМЕРОВ ЭКРАНА ---
+    @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         screenWidth = width;
         screenHeight = height;
         joystick.setScreenHeight(screenHeight);
     }
 
+    // --- УНИЧТОЖЕНИЕ ЭКРАНА (ПАУЗА) ---
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         isRunning = false;
@@ -361,6 +392,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         }
     }
 
+    // --- ВВОД (ТАЧИ) ---
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (isGameOver) {
@@ -377,6 +409,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         return true;
     }
 
+    // --- ИГРОВОЙ ЦИКЛ (ПОТОК) ---
     @Override
     public void run() {
         long lastTime = System.nanoTime();
@@ -394,9 +427,11 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         }
     }
 
+    // --- ГЛАВНАЯ ЛОГИКА ОБНОВЛЕНИЯ ---
     private void update(double deltaTime) {
         float dt = (float) deltaTime;
 
+        // 1. Движение игрока
         float dx = joystick.getDirX();
         float dy = joystick.getDirY();
         
@@ -406,14 +441,14 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         float nextY = playerY + dy * playerSpeed * dt;
         if (!isCollidingWithWall(playerX, nextY, playerSize)) playerY = nextY;
 
-        // --- ИСПРАВЛЕННАЯ ЛОГИКА КОМНАТ (ДВЕРИ) ---
+        // --- ФИКС ДВЕРЕЙ (ЛОГИКА КОМНАТ) ---
         int pCol = (int) ((playerX + playerSize / 2) / TILE_SIZE);
         int pRow = (int) ((playerY + playerSize / 2) / TILE_SIZE);
         
         int checkRoomC = -1;
         int checkRoomR = -1;
         
-        // Проверяем, находится ли центр игрока на плитке пола ВНУТРИ комнаты
+        // Ищем комнату, в которой находится центр игрока
         for (int r = 0; r < GRID_SIZE; r++) {
             for (int c = 0; c < GRID_SIZE; c++) {
                 if (!roomGrid[r][c]) continue;
@@ -429,20 +464,38 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
             if (checkRoomR != -1) break;
         }
 
-        // Обновляем комнату только когда игрок полностью зашел внутрь
         if (checkRoomR != -1 && checkRoomC != -1) {
-            if (checkRoomR != currentRoomR || checkRoomC != currentRoomC) {
-                currentRoomR = checkRoomR;
-                currentRoomC = checkRoomC;
+            currentRoomR = checkRoomR;
+            currentRoomC = checkRoomC;
+            
+            if (!roomCleared[currentRoomR][currentRoomC] && !roomLocked[currentRoomR][currentRoomC]) {
                 
-                if (!roomCleared[currentRoomR][currentRoomC]) {
+                // Проверяем, задевает ли наш квадрат (хитбокс) тайлы дверей
+                boolean isOverlappingDoor = false;
+                int startCol = (int) (playerX / TILE_SIZE);
+                int endCol = (int) ((playerX + playerSize) / TILE_SIZE);
+                int startRow = (int) (playerY / TILE_SIZE);
+                int endRow = (int) ((playerY + playerSize) / TILE_SIZE);
+
+                for (int r = startRow; r <= endRow; r++) {
+                    for (int c = startCol; c <= endCol; c++) {
+                        if (r >= 0 && r < worldRows && c >= 0 && c < worldCols && isDoorTile[r][c]) {
+                            isOverlappingDoor = true;
+                            break;
+                        }
+                    }
+                    if (isOverlappingDoor) break;
+                }
+
+                // Запираем ТОЛЬКО когда игрок полностью зашел (не задевает двери)
+                if (!isOverlappingDoor) {
                     roomLocked[currentRoomR][currentRoomC] = true;
                     spawnRoomEnemies(currentRoomR, currentRoomC, roomEnemyCount[currentRoomR][currentRoomC]);
                 }
             }
         }
-        // ------------------------------------------
 
+        // Проверка на зачистку комнаты
         if (currentRoomR >= 0 && currentRoomR < GRID_SIZE && currentRoomC >= 0 && currentRoomC < GRID_SIZE) {
             if (roomLocked[currentRoomR][currentRoomC] && enemies.isEmpty()) {
                 roomLocked[currentRoomR][currentRoomC] = false;
@@ -450,6 +503,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
             }
         }
 
+        // 2. Камера
         cameraX = playerX + playerSize / 2f - screenWidth / 2f;
         cameraY = playerY + playerSize / 2f - screenHeight / 2f;
         
@@ -460,6 +514,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         if (cameraX > maxCamX) cameraX = maxCamX;
         if (cameraY > maxCamY) cameraY = maxCamY;
 
+        // 3. Голод и Регенерация
         boolean isRegenerating = (regenTimer > 0 && currentHunger >= maxHunger);
 
         if (isRegenerating) {
@@ -480,6 +535,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
             currentHp -= 2f * dt;
         }
 
+        // 4. ИИ Врагов и Бой
         long currentTime = System.currentTimeMillis();
         for (int i = enemies.size() - 1; i >= 0; i--) {
             Enemy e = enemies.get(i);
@@ -524,6 +580,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
                     e.y += moveY;
                 }
             } else {
+                // Запасной вариант (напрямую)
                 float dirX = playerX - e.x;
                 float dirY = playerY - e.y;
                 float dist = (float) Math.hypot(dirX, dirY);
@@ -537,6 +594,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
                 }
             }
 
+            // Бой (AABB)
             if (playerX < e.x + e.size && playerX + playerSize > e.x &&
                 playerY < e.y + e.size && playerY + playerSize > e.y) {
                 
@@ -558,11 +616,13 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
             }
         }
 
+        // 5. Проверка смерти
         if (currentHp <= 0) {
             currentHp = 0;
             isGameOver = true;
         }
 
+        // 6. Подбор еды
         if (playerX < foodX + foodSize && playerX + playerSize > foodX &&
             playerY < foodY + foodSize && playerY + playerSize > foodY) {
             
@@ -575,16 +635,19 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         }
     }
 
+    // --- ОТРИСОВКА ---
     private void draw() {
         Canvas canvas = holder.lockCanvas();
         if (canvas != null) {
             canvas.drawColor(bgPaint.getColor());
 
+            // Сетка
             float startX = -(cameraX % TILE_SIZE);
             for (float x = startX; x < screenWidth; x += TILE_SIZE) canvas.drawLine(x, 0, x, screenHeight, gridPaint);
             float startY = -(cameraY % TILE_SIZE);
             for (float y = startY; y < screenHeight; y += TILE_SIZE) canvas.drawLine(0, y, screenWidth, y, gridPaint);
 
+            // Ограничение отрисовки (только то, что видно)
             int startCol = (int) (cameraX / TILE_SIZE);
             int endCol = (int) ((cameraX + screenWidth) / TILE_SIZE);
             int startRow = (int) (cameraY / TILE_SIZE);
@@ -595,6 +658,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
             if (startRow < 0) startRow = 0;
             if (endRow >= worldRows) endRow = worldRows - 1;
 
+            // Стены и Двери
             for (int r = startRow; r <= endRow; r++) {
                 for (int c = startCol; c <= endCol; c++) {
                     float drawX = c * TILE_SIZE - cameraX;
@@ -609,14 +673,18 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
                 }
             }
 
+            // Еда
             canvas.drawRect(foodX - cameraX, foodY - cameraY, foodX + foodSize - cameraX, foodY + foodSize - cameraY, foodPaint);
 
+            // Враги
             for (Enemy e : enemies) {
                 canvas.drawRect(e.x - cameraX, e.y - cameraY, e.x + e.size - cameraX, e.y + e.size - cameraY, enemyPaint);
             }
 
+            // Игрок
             canvas.drawRect(playerX - cameraX, playerY - cameraY, playerX + playerSize - cameraX, playerY + playerSize - cameraY, playerPaint);
             
+            // Аура лечения
             if (regenTimer > 0 && currentHunger >= maxHunger) {
                 canvas.drawRect(playerX - 5 - cameraX, playerY - 5 - cameraY, 
                                 playerX + playerSize + 5 - cameraX, playerY + playerSize + 5 - cameraY, 
@@ -631,6 +699,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         }
     }
 
+    // --- ИНТЕРФЕЙС (HUD) ---
     private void drawHud(Canvas canvas) {
         canvas.drawRect(0, 0, screenWidth, 120, hudBgPaint);
 
@@ -638,6 +707,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         float barHeight = 30f;
         float margin = 20f;
 
+        // HP Bar
         float hpPercent = currentHp / maxHp;
         canvas.drawRect(margin, 30, margin + barWidth, 30 + barHeight, hudBgPaint);
         
@@ -649,18 +719,21 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         textPaint.setTextSize(50f);
         canvas.drawText("HP", margin + barWidth / 2, 25, textPaint);
 
+        // Food Bar
         float hungerPercent = currentHunger / maxHunger;
         float hungerX = screenWidth - margin - barWidth;
         canvas.drawRect(hungerX, 30, hungerX + barWidth, 30 + barHeight, hudBgPaint);
         canvas.drawRect(hungerX, 30, hungerX + (barWidth * hungerPercent), 30 + barHeight, hungerPaint);
         canvas.drawText("FOOD", hungerX + barWidth / 2, 25, textPaint);
 
+        // Kills
         Paint killPaint = new Paint(textPaint);
         killPaint.setTextSize(60f);
         killPaint.setColor(Color.parseColor("#FF9800"));
         canvas.drawText("" + kills, screenWidth / 2f, 70, killPaint);
     }
 
+    // --- ЭКРАН СМЕРТИ ---
     private void drawGameOver(Canvas canvas) {
         Paint overlay = new Paint();
         overlay.setColor(Color.parseColor("#CC000000"));
@@ -688,6 +761,7 @@ private int[] getNextStep(int startR, int startC, int targetR, int targetC) {
         canvas.drawText("[ RESTART ]", btnX, btnY, restartText);
     }
 
+    // --- КЛАСС ВРАГА ---
     private class Enemy {
         float x, y;
         float size;
