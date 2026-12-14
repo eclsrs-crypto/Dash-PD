@@ -31,22 +31,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
     // --- КОНСТАНТЫ МИРА ---
     private final int TILE_SIZE = 120; // Размер одного квадрата карты в пикселях
-    private final int GRID_SIZE = 6;   // Каркас секторов 6x6 (как этажи в Shattered Pixel Dungeon)
-    private final int MAX_ROOMS = 11;  // Количество комнат на этаже (от 8 до 11)
+    private final int GRID_SIZE = 5;   // Сетка комнат 5x5
+    private final int ROOM_TILES = 9;  // Размер комнаты 9x9 тайлов
+    private final int STEP = ROOM_TILES + 1; // Шаг между комнатами (9 тайлов комнаты + 1 тайл стены/двери)
 
     private int screenWidth;
     private int screenHeight;
 
-    // --- ПЕРЕМЕНЕННЫЕ КАРТЫ И КОМНАТ ---
+    // --- ПЕРЕМЕННЫЕ КАРТЫ И КОМНАТ ---
     private int worldCols, worldRows;
-    private int[][] worldMap;            // 1 - стена, 0 - пол (комнаты и коридоры)
-    private boolean[][] roomGrid;        // true - в этом секторе есть комната
+    private int[][] worldMap;            // 1 - стена, 0 - пол
+    private boolean[][] roomGrid;        // true - здесь есть комната
     private boolean[][] isDoorTile;      // true - этот тайл является дверью
     private boolean[][] roomCleared;     // true - комната зачищена
     private boolean[][] roomLocked;      // true - двери комнаты заперты
     private int[][] roomEnemyCount;      // Сколько врагов заспавнить в комнате
-    private int[][] roomMinR, roomMaxR;  // Реальные границы комнаты по строкам (включительно)
-    private int[][] roomMinC, roomMaxC;  // Реальные границы комнаты по столбцам (включительно)
 
     private int currentRoomR = -1, currentRoomC = -1; // В какой комнате сейчас игрок
     private float cameraX, cameraY;      // Позиция камеры
@@ -645,10 +644,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     }
 
     private void spawnRoomLoot(int roomR, int roomC) {
-        float centerR = (roomMinR[roomR][roomC] + roomMaxR[roomR][roomC] + 1) / 2f;
-        float centerC = (roomMinC[roomR][roomC] + roomMaxC[roomR][roomC] + 1) / 2f;
-        float centerX = centerC * TILE_SIZE - 30f;
-        float centerY = centerR * TILE_SIZE - 30f;
+        float centerX = (roomC * STEP + 1 + ROOM_TILES / 2f) * TILE_SIZE - 30f;
+        float centerY = (roomR * STEP + 1 + ROOM_TILES / 2f) * TILE_SIZE - 30f;
         lootDrops.add(new LootDrop(centerX, centerY, 60f, generateRandomLoot()));
         showBanner("Комната зачищена! Появился лут");
     }
@@ -809,10 +806,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         generateDungeon();
 
         int startR = 2, startC = 2;
-        float startCenterR = (roomMinR[startR][startC] + roomMaxR[startR][startC] + 1) / 2f;
-        float startCenterC = (roomMinC[startR][startC] + roomMaxC[startR][startC] + 1) / 2f;
-        playerX = startCenterC * TILE_SIZE - playerSize / 2f;
-        playerY = startCenterR * TILE_SIZE - playerSize / 2f;
+        playerX = (startC * STEP + 1 + ROOM_TILES / 2f) * TILE_SIZE;
+        playerY = (startR * STEP + 1 + ROOM_TILES / 2f) * TILE_SIZE;
         facingX = 1f;
         facingY = 0f;
 
@@ -845,36 +840,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         spawnFood();
     }
 
-    // --- ГЕНЕРАЦИЯ ПОДЗЕМЕЛЬЯ В СТИЛЕ SHATTERED PIXEL DUNGEON ---
+    // --- ГЕНЕРАЦИЯ ПОДЗЕМЕЛЬЯ ---
     private void generateDungeon() {
-        // Фиксированное большое игровое поле (как этажи SPD), внутри которого комнаты имеют разную форму и соединяются коридорами
-        worldCols = 42;
-        worldRows = 42;
-        worldMap = new int[worldRows][worldCols];
-        isDoorTile = new boolean[worldRows][worldCols];
-
-        for (int r = 0; r < worldRows; r++) {
-            for (int c = 0; c < worldCols; c++) {
-                worldMap[r][c] = 1;
-            }
-        }
-
+        int targetRooms = 4 + random.nextInt(5); // От 4 до 8 комнат
         roomGrid = new boolean[GRID_SIZE][GRID_SIZE];
         roomCleared = new boolean[GRID_SIZE][GRID_SIZE];
         roomLocked = new boolean[GRID_SIZE][GRID_SIZE];
         roomEnemyCount = new int[GRID_SIZE][GRID_SIZE];
-        roomMinR = new int[GRID_SIZE][GRID_SIZE];
-        roomMaxR = new int[GRID_SIZE][GRID_SIZE];
-        roomMinC = new int[GRID_SIZE][GRID_SIZE];
-        roomMaxC = new int[GRID_SIZE][GRID_SIZE];
 
-        int targetRooms = Math.min(MAX_ROOMS, 8 + random.nextInt(4)); // 8-11 комнат на этаже
         int startR = 2, startC = 2;
         roomGrid[startR][startC] = true;
-        roomCleared[startR][startC] = true;
-
-        List<int[]> connectedRooms = new ArrayList<>();
-        connectedRooms.add(new int[]{startR, startC});
+        roomCleared[startR][startC] = true; // Стартовая комната всегда пуста
 
         Queue<int[]> q = new LinkedList<>();
         q.add(new int[]{startR, startC});
@@ -882,7 +858,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
         int[][] dirs = {{0, 1}, {0, -1}, {1, 0}, {-1, 0}};
 
-        // Строим связный граф комнат на каркасе GRID_SIZE x GRID_SIZE
+        // Случайно разрастаем граф комнат
         while (count < targetRooms && !q.isEmpty()) {
             int[] curr = q.poll();
             List<int[]> shuffledDirs = new ArrayList<>(Arrays.asList(dirs));
@@ -895,228 +871,79 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && !roomGrid[nr][nc]) {
                     roomGrid[nr][nc] = true;
                     q.add(new int[]{nr, nc});
-                    connectedRooms.add(new int[]{nr, nc});
-                    roomEnemyCount[nr][nc] = 1 + random.nextInt(6); // 1-6 врагов в комнате
+
+                    roomEnemyCount[nr][nc] = 1 + random.nextInt(7); // 1-7 врагов в боевых комнатах
                     count++;
                     if (count >= targetRooms) break;
                 }
             }
         }
 
-        // Размещаем комнаты разных размеров и форм внутри большого каркаса
-        float sectorW = (worldCols - 4f) / GRID_SIZE;
-        float sectorH = (worldRows - 4f) / GRID_SIZE;
+        worldCols = GRID_SIZE * STEP + 1;
+        worldRows = GRID_SIZE * STEP + 1;
+        worldMap = new int[worldRows][worldCols];
+        isDoorTile = new boolean[worldRows][worldCols];
 
+        // Заполняем всё стенами
+        for (int r = 0; r < worldRows; r++) {
+            for (int c = 0; c < worldCols; c++) {
+                worldMap[r][c] = 1;
+            }
+        }
+
+        // Вырезаем комнаты и создаем двери
         for (int r = 0; r < GRID_SIZE; r++) {
             for (int c = 0; c < GRID_SIZE; c++) {
-                if (!roomGrid[r][c]) continue;
+                if (roomGrid[r][c]) {
+                    int startTileR = r * STEP + 1;
+                    int startTileC = c * STEP + 1;
 
-                // Небольшие и средние комнаты (5..8 тайлов по ширине и высоте)
-                int w = 5 + random.nextInt(4);
-                int h = 5 + random.nextInt(4);
-
-                int secStartC = 2 + Math.round(c * sectorW);
-                int secEndC = Math.min(worldCols - 3, 2 + Math.round((c + 1) * sectorW) - 1);
-                int secStartR = 2 + Math.round(r * sectorH);
-                int secEndR = Math.min(worldRows - 3, 2 + Math.round((r + 1) * sectorH) - 1);
-
-                int maxOffsetC = Math.max(0, (secEndC - secStartC + 1) - w);
-                int maxOffsetR = Math.max(0, (secEndR - secStartR + 1) - h);
-
-                int minC = secStartC + (maxOffsetC > 0 ? random.nextInt(maxOffsetC + 1) : 0);
-                int minR = secStartR + (maxOffsetR > 0 ? random.nextInt(maxOffsetR + 1) : 0);
-                int maxC = Math.min(worldCols - 3, minC + w - 1);
-                int maxR = Math.min(worldRows - 3, minR + h - 1);
-
-                roomMinC[r][c] = minC;
-                roomMaxC[r][c] = maxC;
-                roomMinR[r][c] = minR;
-                roomMaxR[r][c] = maxR;
-
-                carveRoomShape(minR, maxR, minC, maxC, r == startR && c == startC);
-            }
-        }
-
-        // Соединяем комнаты коридорами шириной в 1 тайл с изгибами и дверями
-        boolean[][] corridorConnected = new boolean[GRID_SIZE][GRID_SIZE];
-        for (int r = 0; r < GRID_SIZE; r++) {
-            for (int c = 0; c < GRID_SIZE; c++) {
-                if (!roomGrid[r][c]) continue;
-                if (c + 1 < GRID_SIZE && roomGrid[r][c + 1]) {
-                    carveCorridorBetweenRooms(r, c, r, c + 1);
-                    corridorConnected[r][c] = true;
-                }
-                if (r + 1 < GRID_SIZE && roomGrid[r + 1][c]) {
-                    carveCorridorBetweenRooms(r, c, r + 1, c);
-                }
-            }
-        }
-
-        // Добавляем 1-2 дополнительных коридора между соседними комнатами для петель и обходов в стиле SPD
-        int extraLoops = 0;
-        for (int r = 0; r < GRID_SIZE && extraLoops < 2; r++) {
-            for (int c = 0; c < GRID_SIZE && extraLoops < 2; c++) {
-                if (!roomGrid[r][c]) continue;
-                if (r + 1 < GRID_SIZE && roomGrid[r + 1][c] && random.nextInt(100) < 35) {
-                    carveCorridorBetweenRooms(r, c, r + 1, c);
-                    extraLoops++;
-                }
-            }
-        }
-    }
-
-    private void carveRoomShape(int minR, int maxR, int minC, int maxC, boolean isStartRoom) {
-        int h = maxR - minR + 1;
-        int w = maxC - minC + 1;
-        int shapeType = isStartRoom ? 0 : random.nextInt(4);
-
-        for (int r = minR; r <= maxR; r++) {
-            for (int c = minC; c <= maxC; c++) {
-                boolean cutCorner = false;
-                if (shapeType == 1 && w >= 6 && h >= 6) {
-                    // Скошенные углы (восьмиугольная/ромбовидная комната)
-                    if ((r == minR || r == maxR) && (c == minC || c == maxC)) {
-                        cutCorner = true;
+                    // Пол внутри комнаты
+                    for (int tr = 0; tr < ROOM_TILES; tr++) {
+                        for (int tc = 0; tc < ROOM_TILES; tc++) {
+                            worldMap[startTileR + tr][startTileC + tc] = 0;
+                        }
                     }
-                } else if (shapeType == 2 && w >= 6 && h >= 6) {
-                    // Срезан один угол — Г-образная/нестандартная комната
-                    if (r == minR && c == maxC) {
-                        cutCorner = true;
+
+                    int doorR = startTileR + ROOM_TILES / 2;
+                    int doorC = startTileC + ROOM_TILES / 2;
+
+                    // Соединяем двери с соседними комнатами
+                    if (c + 1 < GRID_SIZE && roomGrid[r][c + 1]) {
+                        worldMap[doorR][startTileC + ROOM_TILES] = 0;
+                        isDoorTile[doorR][startTileC + ROOM_TILES] = true;
+                    }
+                    if (r + 1 < GRID_SIZE && roomGrid[r + 1][c]) {
+                        worldMap[startTileR + ROOM_TILES][doorC] = 0;
+                        isDoorTile[startTileR + ROOM_TILES][doorC] = true;
+                    }
+                    if (c - 1 >= 0 && roomGrid[r][c - 1]) {
+                        worldMap[doorR][startTileC - 1] = 0;
+                        isDoorTile[doorR][startTileC - 1] = true;
+                    }
+                    if (r - 1 >= 0 && roomGrid[r - 1][c]) {
+                        worldMap[startTileR - 1][doorC] = 0;
+                        isDoorTile[startTileR - 1][doorC] = true;
                     }
                 }
-
-                if (!cutCorner) {
-                    worldMap[r][c] = 0;
-                }
             }
         }
-
-        // В некоторых комнатах среднего размера добавляем 1 внутреннюю колонну в центре (не блокирует проходы)
-        if (!isStartRoom && shapeType == 3 && w >= 6 && h >= 6) {
-            int pillarR = (minR + maxR) / 2;
-            int pillarC = (minC + maxC) / 2;
-            worldMap[pillarR][pillarC] = 1;
-        }
-    }
-
-    private void carveCorridorBetweenRooms(int r1, int c1, int r2, int c2) {
-        int startR = (roomMinR[r1][c1] + roomMaxR[r1][c1]) / 2;
-        int startC = (roomMinC[r1][c1] + roomMaxC[r1][c1]) / 2;
-        int endR = (roomMinR[r2][c2] + roomMaxR[r2][c2]) / 2;
-        int endC = (roomMinC[r2][c2] + roomMaxC[r2][c2]) / 2;
-
-        // Находим точку выхода из первой комнаты вдоль направления к второй комнате
-        int exitR = startR;
-        int exitC = startC;
-        if (c2 > c1) {
-            exitC = roomMaxC[r1][c1];
-            exitR = clampInt(endR, roomMinR[r1][c1] + 1, roomMaxR[r1][c1] - 1);
-        } else if (c2 < c1) {
-            exitC = roomMinC[r1][c1];
-            exitR = clampInt(endR, roomMinR[r1][c1] + 1, roomMaxR[r1][c1] - 1);
-        } else if (r2 > r1) {
-            exitR = roomMaxR[r1][c1];
-            exitC = clampInt(endC, roomMinC[r1][c1] + 1, roomMaxC[r1][c1] - 1);
-        } else if (r2 < r1) {
-            exitR = roomMinR[r1][c1];
-            exitC = clampInt(endC, roomMinC[r1][c1] + 1, roomMaxC[r1][c1] - 1);
-        }
-
-        // Находим точку входа во вторую комнату
-        int enterR = endR;
-        int enterC = endC;
-        if (c2 > c1) {
-            enterC = roomMinC[r2][c2];
-            enterR = clampInt(exitR, roomMinR[r2][c2] + 1, roomMaxR[r2][c2] - 1);
-        } else if (c2 < c1) {
-            enterC = roomMaxC[r2][c2];
-            enterR = clampInt(exitR, roomMinR[r2][c2] + 1, roomMaxR[r2][c2] - 1);
-        } else if (r2 > r1) {
-            enterR = roomMinR[r2][c2];
-            enterC = clampInt(exitC, roomMinC[r2][c2] + 1, roomMaxC[r2][c2] - 1);
-        } else if (r2 < r1) {
-            enterR = roomMaxR[r2][c2];
-            enterC = clampInt(exitC, roomMinC[r2][c2] + 1, roomMaxC[r2][c2] - 1);
-        }
-
-        // Шаг наружу от стен обеих комнат, чтобы коридор шёл по пустому пространству
-        int pathStartR = exitR;
-        int pathStartC = exitC;
-        if (c2 > c1) pathStartC = exitC + 1;
-        else if (c2 < c1) pathStartC = exitC - 1;
-        else if (r2 > r1) pathStartR = exitR + 1;
-        else if (r2 < r1) pathStartR = exitR - 1;
-
-        int pathEndR = enterR;
-        int pathEndC = enterC;
-        if (c2 > c1) pathEndC = enterC - 1;
-        else if (c2 < c1) pathEndC = enterC + 1;
-        else if (r2 > r1) pathEndR = enterR - 1;
-        else if (r2 < r1) pathEndR = enterR + 1;
-
-        // Прокладываем коридор шириной в 1 тайл с изгибом посередине
-        int midR = (pathStartR + pathEndR) / 2;
-        int midC = (pathStartC + pathEndC) / 2;
-
-        carveLine(pathStartR, pathStartC, pathStartR, midC);
-        carveLine(pathStartR, midC, pathEndR, midC);
-        carveLine(pathEndR, midC, pathEndR, pathEndC);
-
-        // Двери на границах комнат
-        if (inBounds(exitR, exitC)) {
-            worldMap[exitR][exitC] = 0;
-            isDoorTile[exitR][exitC] = true;
-        }
-        if (inBounds(enterR, enterC)) {
-            worldMap[enterR][enterC] = 0;
-            isDoorTile[enterR][enterC] = true;
-        }
-    }
-
-    private void carveLine(int rA, int cA, int rB, int cB) {
-        int r = rA;
-        int c = cA;
-        while (r != rB) {
-            if (inBounds(r, c)) worldMap[r][c] = 0;
-            r += (rB > r) ? 1 : -1;
-        }
-        while (c != cB) {
-            if (inBounds(r, c)) worldMap[r][c] = 0;
-            c += (cB > c) ? 1 : -1;
-        }
-        if (inBounds(rB, cB)) worldMap[rB][cB] = 0;
-    }
-
-    private boolean inBounds(int r, int c) {
-        return r >= 1 && r < worldRows - 1 && c >= 1 && c < worldCols - 1;
-    }
-
-    private int clampInt(int val, int min, int max) {
-        if (min > max) return (min + max) / 2;
-        return Math.max(min, Math.min(max, val));
     }
 
     // --- СПАВН ВРАГОВ В КОМНАТЕ ---
     private void spawnRoomEnemies(int roomR, int roomC, int count) {
-        int minR = roomMinR[roomR][roomC];
-        int maxR = roomMaxR[roomR][roomC];
-        int minC = roomMinC[roomR][roomC];
-        int maxC = roomMaxC[roomR][roomC];
-        int spanR = Math.max(1, maxR - minR + 1);
-        int spanC = Math.max(1, maxC - minC + 1);
-
         for (int i = 0; i < count; i++) {
             int attempts = 0;
             while (attempts < 50) {
                 attempts++;
-                int tr = minR + random.nextInt(spanR);
-                int tc = minC + random.nextInt(spanC);
+                int tr = roomR * STEP + 1 + random.nextInt(ROOM_TILES);
+                int tc = roomC * STEP + 1 + random.nextInt(ROOM_TILES);
 
                 float eX = tc * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
                 float eY = tr * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
 
-                if (worldMap[tr][tc] == 0 && !isDoorTile[tr][tc]
-                        && Math.hypot(eX - playerX, eY - playerY) > TILE_SIZE * 2) {
+                // Не спавним врага слишком близко к игроку
+                if (worldMap[tr][tc] == 0 && Math.hypot(eX - playerX, eY - playerY) > TILE_SIZE * 2) {
                     enemies.add(new Enemy(eX, eY, 60f, 50f, 150f));
                     break;
                 }
@@ -1126,24 +953,23 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
     // --- СПАВН ЕДЫ ---
     private void spawnFood() {
-        int c = 1, r = 1;
+        int c = 0, r = 0;
         int attempts = 0;
-        while (attempts < 120) {
+        while (attempts < 100) {
             attempts++;
-            int roomR = random.nextInt(GRID_SIZE);
             int roomC = random.nextInt(GRID_SIZE);
+            int roomR = random.nextInt(GRID_SIZE);
             if (!roomGrid[roomR][roomC]) continue;
 
-            int spanR = Math.max(1, roomMaxR[roomR][roomC] - roomMinR[roomR][roomC] + 1);
-            int spanC = Math.max(1, roomMaxC[roomR][roomC] - roomMinC[roomR][roomC] + 1);
-            r = roomMinR[roomR][roomC] + random.nextInt(spanR);
-            c = roomMinC[roomR][roomC] + random.nextInt(spanC);
+            c = roomC * STEP + 1 + random.nextInt(ROOM_TILES);
+            r = roomR * STEP + 1 + random.nextInt(ROOM_TILES);
 
             if (worldMap[r][c] == 0 && !isDoorTile[r][c]) break;
         }
         foodX = c * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
         foodY = r * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
     }
+
     // --- КОЛЛИЗИИ СО СТЕНАМИ ---
     private boolean isCollidingWithWall(float x, float y, float size) {
         int startCol = (int) (x / TILE_SIZE);
@@ -1559,8 +1385,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         for (int r = 0; r < GRID_SIZE; r++) {
             for (int c = 0; c < GRID_SIZE; c++) {
                 if (!roomGrid[r][c]) continue;
-                if (pRow >= roomMinR[r][c] && pRow <= roomMaxR[r][c] &&
-                    pCol >= roomMinC[r][c] && pCol <= roomMaxC[r][c]) {
+                int startTileR = r * STEP + 1;
+                int startTileC = c * STEP + 1;
+                if (pRow >= startTileR && pRow < startTileR + ROOM_TILES &&
+                    pCol >= startTileC && pCol < startTileC + ROOM_TILES) {
                     checkRoomR = r;
                     checkRoomC = c;
                     break;
@@ -2060,7 +1888,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     }
 
     private void drawMinimap(Canvas canvas, float left, float top, float mapSize) {
-        if (worldMap == null || worldCols <= 0 || worldRows <= 0) return;
+        if (roomGrid == null || worldCols <= 0 || worldRows <= 0) return;
 
         iconRect.set(left, top, left + mapSize, top + mapSize);
         canvas.drawRoundRect(iconRect, 12f, 12f, hudBgPaint);
@@ -2068,36 +1896,40 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         canvas.save();
         canvas.clipRect(left, top, left + mapSize, top + mapSize);
 
-        float pad = 8f;
+        float pad = 10f;
         float innerSize = mapSize - pad * 2f;
-        float scaleX = innerSize / worldCols;
-        float scaleY = innerSize / worldRows;
-        float tileScale = Math.min(scaleX, scaleY);
-        float drawW = worldCols * tileScale;
-        float drawH = worldRows * tileScale;
-        float offsetX = left + pad + (innerSize - drawW) / 2f;
-        float offsetY = top + pad + (innerSize - drawH) / 2f;
+        float cellW = innerSize / GRID_SIZE;
+        float cellH = innerSize / GRID_SIZE;
+        float roomW = cellW * 0.64f;
+        float roomH = cellH * 0.64f;
+        float roomOffsetX = (cellW - roomW) / 2f;
+        float roomOffsetY = (cellH - roomH) / 2f;
 
-        // Коридоры и пол на мини-карте
-        iconFillPaint.setColor(Color.parseColor("#616161"));
-        for (int r = 0; r < worldRows; r++) {
-            for (int c = 0; c < worldCols; c++) {
-                if (worldMap[r][c] == 0 && !isDoorTile[r][c]) {
-                    float tx = offsetX + c * tileScale;
-                    float ty = offsetY + r * tileScale;
-                    canvas.drawRect(tx, ty, tx + tileScale + 0.5f, ty + tileScale + 0.5f, iconFillPaint);
+        // Коридоры/связи между комнатами
+        iconStrokePaint.setColor(Color.parseColor("#757575"));
+        iconStrokePaint.setStrokeWidth(3f);
+        for (int r = 0; r < GRID_SIZE; r++) {
+            for (int c = 0; c < GRID_SIZE; c++) {
+                if (!roomGrid[r][c]) continue;
+                float x1 = left + pad + c * cellW + roomOffsetX + roomW / 2f;
+                float y1 = top + pad + r * cellH + roomOffsetY + roomH / 2f;
+                if (c + 1 < GRID_SIZE && roomGrid[r][c + 1]) {
+                    float x2 = left + pad + (c + 1) * cellW + roomOffsetX + roomW / 2f;
+                    canvas.drawLine(x1, y1, x2, y1, iconStrokePaint);
+                }
+                if (r + 1 < GRID_SIZE && roomGrid[r + 1][c]) {
+                    float y2 = top + pad + (r + 1) * cellH + roomOffsetY + roomH / 2f;
+                    canvas.drawLine(x1, y1, x1, y2, iconStrokePaint);
                 }
             }
         }
 
-        // Комнаты с учётом их реальных размеров и состояния
+        // Комнаты
         for (int r = 0; r < GRID_SIZE; r++) {
             for (int c = 0; c < GRID_SIZE; c++) {
                 if (!roomGrid[r][c]) continue;
-                float rx1 = offsetX + roomMinC[r][c] * tileScale;
-                float ry1 = offsetY + roomMinR[r][c] * tileScale;
-                float rx2 = offsetX + (roomMaxC[r][c] + 1) * tileScale;
-                float ry2 = offsetY + (roomMaxR[r][c] + 1) * tileScale;
+                float rx = left + pad + c * cellW + roomOffsetX;
+                float ry = top + pad + r * cellH + roomOffsetY;
 
                 if (r == currentRoomR && c == currentRoomC) {
                     iconFillPaint.setColor(Color.parseColor("#4CAF50"));
@@ -2108,23 +1940,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 } else {
                     iconFillPaint.setColor(Color.parseColor("#FFB74D"));
                 }
-                iconRect.set(rx1, ry1, rx2, ry2);
-                canvas.drawRect(iconRect, iconFillPaint);
-            }
-        }
-
-        // Двери на мини-карте
-        boolean lockedInCurrentRoom = currentRoomR >= 0 && currentRoomR < GRID_SIZE
-                && currentRoomC >= 0 && currentRoomC < GRID_SIZE
-                && roomLocked[currentRoomR][currentRoomC];
-        iconFillPaint.setColor(lockedInCurrentRoom ? Color.parseColor("#FF5252") : Color.parseColor("#D7CCC8"));
-        for (int r = 0; r < worldRows; r++) {
-            for (int c = 0; c < worldCols; c++) {
-                if (isDoorTile[r][c]) {
-                    float dx = offsetX + c * tileScale;
-                    float dy = offsetY + r * tileScale;
-                    canvas.drawRect(dx - 0.5f, dy - 0.5f, dx + tileScale + 1f, dy + tileScale + 1f, iconFillPaint);
-                }
+                iconRect.set(rx, ry, rx + roomW, ry + roomH);
+                canvas.drawRoundRect(iconRect, 4f, 4f, iconFillPaint);
             }
         }
 
@@ -2133,8 +1950,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         float worldPixelH = worldRows * TILE_SIZE;
         float normX = Math.max(0f, Math.min(1f, (playerX + playerSize / 2f) / worldPixelW));
         float normY = Math.max(0f, Math.min(1f, (playerY + playerSize / 2f) / worldPixelH));
-        float px = offsetX + normX * drawW;
-        float py = offsetY + normY * drawH;
+        float px = left + pad + normX * innerSize;
+        float py = top + pad + normY * innerSize;
 
         iconDetailPaint.setColor(Color.WHITE);
         canvas.drawCircle(px, py, 4.5f, iconDetailPaint);
