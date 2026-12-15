@@ -771,7 +771,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                     && random.nextInt(100) < 12) {
                 float ex = c * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
                 float ey = r * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
-                enemies.add(new Enemy(ex, ey, 60f, 45f, 145f));
+                enemies.add(new Enemy(ex, ey, 60f, 45f, 145f, -1));
                 patrolSpawned++;
             }
         }
@@ -1392,7 +1392,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
                 // Не спавним врага прямо на голове у игрока
                 if (Math.hypot(eX - playerX, eY - playerY) > TILE_SIZE * 1.6f) {
-                    enemies.add(new Enemy(eX, eY, 60f, 50f, 150f));
+                    enemies.add(new Enemy(eX, eY, 60f, 50f, 150f, room.id));
                     break;
                 }
             }
@@ -1423,6 +1423,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         float fx = c * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
         float fy = r * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
         foodItems.add(new float[]{fx, fy});
+    }
+
+    private boolean hasLivingEnemiesInRoom(int roomId) {
+        if (roomId < 0) return false;
+        for (Enemy e : enemies) {
+            if (e.homeRoomId == roomId && e.hp > 0f) {
+                return true;
+            }
+            int eCol = (int) ((e.x + e.size / 2f) / TILE_SIZE);
+            int eRow = (int) ((e.y + e.size / 2f) / TILE_SIZE);
+            if (eRow >= 0 && eRow < worldRows && eCol >= 0 && eCol < worldCols
+                    && roomIdMap[eRow][eCol] == roomId && e.hp > 0f) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isAnyRoomLocked() {
@@ -1870,7 +1886,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 }
             }
 
-            if (room.locked && enemies.isEmpty()) {
+            if (room.locked && !hasLivingEnemiesInRoom(room.id)) {
                 room.locked = false;
                 room.cleared = true;
                 spawnRoomLoot(room);
@@ -2148,8 +2164,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                         if (worldMap[r][c] == 1) {
                             canvas.drawRect(drawX, drawY, drawX + TILE_SIZE, drawY + TILE_SIZE, wallPaint);
                         } else if (isDoorTile[r][c]) {
+                            boolean doorLockedHere = false;
+                            if (currentRoomIndex >= 0 && currentRoomIndex < rooms.size()) {
+                                Room curRm = rooms.get(currentRoomIndex);
+                                doorLockedHere = curRm.locked && (roomIdMap[r][c] == curRm.id || lockedAnyRoom);
+                            } else {
+                                doorLockedHere = lockedAnyRoom;
+                            }
                             canvas.drawRect(drawX, drawY, drawX + TILE_SIZE, drawY + TILE_SIZE,
-                                    lockedAnyRoom ? lockedDoorPaint : doorPaint);
+                                    doorLockedHere ? lockedDoorPaint : doorPaint);
                         } else {
                             Paint floorPaint = (worldMap[r][c] == 2) ? corridorFloorPaint : roomFloorPaint;
                             canvas.drawRect(drawX, drawY, drawX + TILE_SIZE, drawY + TILE_SIZE, floorPaint);
@@ -2585,16 +2608,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         float speed;
         long lastAttackTime = 0;
 
+        final int homeRoomId;
         float pathTimer = 0f;
         int targetR = -1;
         int targetC = -1;
 
-        Enemy(float x, float y, float size, float hp, float speed) {
+        Enemy(float x, float y, float size, float hp, float speed, int homeRoomId) {
             this.x = x;
             this.y = y;
             this.size = size;
             this.hp = hp;
             this.speed = speed;
+            this.homeRoomId = homeRoomId;
         }
     }
 
