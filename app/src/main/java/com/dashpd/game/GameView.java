@@ -44,6 +44,44 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private int[][] roomIdMap;           // -1 - стена/коридор, >= 0 - индекс комнаты в списке rooms
     private boolean[][] isDoorTile;      // true - этот тайл является дверью
     private final List<Room> rooms = new ArrayList<>();
+    private int currentFloor = 1;
+    private int[] stairsUpTile = null;
+    private int[] stairsDownTile = null;
+    private float floorTransitionCooldown = 0f;
+    private float stairLockedBannerCooldown = 0f;
+
+    private static class FloorState {
+        final int floorNumber;
+        final int[][] worldMap;
+        final int[][] roomIdMap;
+        final boolean[][] isDoorTile;
+        final List<Room> rooms;
+        final int[] stairsUpTile;
+        final int[] stairsDownTile;
+        final List<Enemy> enemies;
+        final List<float[]> foodItems;
+        final List<LootDrop> lootDrops;
+        final List<Projectile> projectiles;
+
+        FloorState(int floorNumber, int[][] worldMap, int[][] roomIdMap, boolean[][] isDoorTile,
+                   List<Room> rooms, int[] stairsUpTile, int[] stairsDownTile,
+                   List<Enemy> enemies, List<float[]> foodItems, List<LootDrop> lootDrops,
+                   List<Projectile> projectiles) {
+            this.floorNumber = floorNumber;
+            this.worldMap = worldMap;
+            this.roomIdMap = roomIdMap;
+            this.isDoorTile = isDoorTile;
+            this.rooms = rooms;
+            this.stairsUpTile = stairsUpTile;
+            this.stairsDownTile = stairsDownTile;
+            this.enemies = enemies;
+            this.foodItems = foodItems;
+            this.lootDrops = lootDrops;
+            this.projectiles = projectiles;
+        }
+    }
+
+    private final java.util.Map<Integer, FloorState> floorStates = new java.util.HashMap<>();
 
     private int currentRoomIndex = -1;   // Индекс комнаты, в которой сейчас находится игрок (-1 если в коридоре)
     private float cameraX, cameraY;      // Позиция камеры
@@ -966,7 +1004,249 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         joystickPointerId = MotionEvent.INVALID_POINTER_ID;
         pendingReset = false;
 
+        floorStates.clear();
+        currentFloor = 1;
+        floorTransitionCooldown = 0f;
+        stairLockedBannerCooldown = 0f;
+        placeFloorStairs();
+        saveCurrentFloorState();
         spawnInitialFood();
+    }
+
+    private void saveCurrentFloorState() {
+        if (worldMap == null) return;
+        FloorState state = new FloorState(
+                currentFloor,
+                worldMap,
+                roomIdMap,
+                isDoorTile,
+                new ArrayList<>(rooms),
+                stairsUpTile != null ? new int[]{stairsUpTile[0], stairsUpTile[1]} : null,
+                stairsDownTile != null ? new int[]{stairsDownTile[0], stairsDownTile[1]} : null,
+                new ArrayList<>(enemies),
+                new ArrayList<>(foodItems),
+                new ArrayList<>(lootDrops),
+                new ArrayList<>(projectiles)
+        );
+        floorStates.put(currentFloor, state);
+    }
+
+    private void restoreFloorState(FloorState state) {
+        this.currentFloor = state.floorNumber;
+        this.worldCols = state.worldMap[0].length;
+        this.worldRows = state.worldMap.length;
+        this.worldMap = state.worldMap;
+        this.roomIdMap = state.roomIdMap;
+        this.isDoorTile = state.isDoorTile;
+        this.rooms.clear();
+        this.rooms.addAll(state.rooms);
+        this.stairsUpTile = state.stairsUpTile != null ? new int[]{state.stairsUpTile[0], state.stairsUpTile[1]} : null;
+        this.stairsDownTile = state.stairsDownTile != null ? new int[]{state.stairsDownTile[0], state.stairsDownTile[1]} : null;
+        this.enemies.clear();
+        this.enemies.addAll(state.enemies);
+        this.foodItems.clear();
+        this.foodItems.addAll(state.foodItems);
+        this.lootDrops.clear();
+        this.lootDrops.addAll(state.lootDrops);
+        this.projectiles.clear();
+        this.projectiles.addAll(state.projectiles);
+    }
+
+    private int[] findRoomFloorTile(Room room, int[] forbiddenTile) {
+        List<int[]> candidates = new ArrayList<>();
+        for (int r = room.top; r <= room.bottom; r++) {
+            for (int c = room.left; c <= room.right; c++) {
+                if (worldMap[r][c] == 0 && roomIdMap[r][c] == room.id && !isDoorTile[r][c]) {
+                    if (forbiddenTile != null && forbiddenTile[0] == r && forbiddenTile[1] == c) continue;
+                    candidates.add(new int[]{r, c});
+                }
+            }
+        }
+        if (!candidates.isEmpty()) {
+            return candidates.get(random.nextInt(candidates.size()));
+        }
+        return new int[]{room.centerR(), room.centerC()};
+    }
+
+    private void placeFloorStairs() {
+        stairsUpTile = null;
+        stairsDownTile = null;
+        if (rooms.isEmpty()) return;
+
+        Room upRoom = rooms.get(0);
+        upRoom.cleared = true;
+        upRoom.locked = false;
+        upRoom.enemyCount = 0;
+
+        Room downRoom = null;
+        if (rooms.size() >= 2) {
+            // Выбираем комнату для спуска, отличную от комнаты подъёма (и по возможности не стартовую)
+            List<Room> candidates = new ArrayList<>();
+            for (int i = 1; i < rooms.size(); i++) {
+                if (rooms.get(i).id != upRoom.id) {
+                    candidates.add(rooms.get(i));
+                }
+            }
+            if (!candidates.isEmpty()) {
+                // Предпочитаем более дальнюю комнату
+                candidates.sort((a, b) -> {
+                    int da = Math.abs(a.centerC() - upRoom.centerC()) + Math.abs(a.centerR() - upRoom.centerR());
+                    int db = Math.abs(b.centerC() - upRoom.centerC()) + Math.abs(b.centerR() - upRoom.centerR());
+                    return Integer.compare(db, da);
+                });
+                int topPool = Math.min(3, candidates.size());
+                downRoom = candidates.get(random.nextInt(topPool));
+            }
+        }
+
+        if (downRoom == null && rooms.size() >= 2) {
+            for (Room rm : rooms) {
+                if (rm.id != upRoom.id) {
+                    downRoom = rm;
+                    break;
+                }
+            }
+        }
+
+        stairsUpTile = findRoomFloorTile(upRoom, null);
+        if (downRoom != null && downRoom.id != upRoom.id) {
+            stairsDownTile = findRoomFloorTile(downRoom, stairsUpTile);
+        } else {
+            // Если по какой-то причине комната всего одна, ищем любой свободный тайл в другой комнате (невозможный случай при size>=2)
+            stairsDownTile = null;
+        }
+    }
+
+    private boolean isStairTileLocked(int[] stairTile) {
+        if (stairTile == null) return false;
+        int sr = stairTile[0];
+        int sc = stairTile[1];
+        if (sr < 0 || sr >= worldRows || sc < 0 || sc >= worldCols) return false;
+        int rId = roomIdMap[sr][sc];
+        if (rId < 0 || rId >= rooms.size()) return true; // Лестницы только в комнатах
+        Room rm = rooms.get(rId);
+        return rm.locked || (!rm.cleared && hasLivingEnemiesInRoom(rm.id));
+    }
+
+    private void placePlayerNearTile(int[] tile) {
+        if (tile == null) return;
+        int tr = tile[0];
+        int tc = tile[1];
+        int[][] offsets = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}, {0, 0}};
+        for (int[] off : offsets) {
+            int nr = tr + off[0];
+            int nc = tc + off[1];
+            if (nr >= 0 && nr < worldRows && nc >= 0 && nc < worldCols
+                    && worldMap[nr][nc] != 1 && !isDoorTile[nr][nc]) {
+                float candX = nc * TILE_SIZE + (TILE_SIZE - playerSize) / 2f;
+                float candY = nr * TILE_SIZE + (TILE_SIZE - playerSize) / 2f;
+                if (!isCollidingWithWall(candX, candY, playerSize)) {
+                    playerX = candX;
+                    playerY = candY;
+                    return;
+                }
+            }
+        }
+        playerX = tc * TILE_SIZE + (TILE_SIZE - playerSize) / 2f;
+        playerY = tr * TILE_SIZE + (TILE_SIZE - playerSize) / 2f;
+    }
+
+    private void enterFloor(int targetFloor, boolean fromDownStairs) {
+        saveCurrentFloorState();
+        projectiles.clear();
+        dashActiveTimer = 0f;
+        currentFloor = targetFloor;
+
+        FloorState existing = floorStates.get(currentFloor);
+        if (existing != null) {
+            restoreFloorState(existing);
+            for (Room rm : rooms) {
+                if (rm.locked && !hasLivingEnemiesInRoom(rm.id)) {
+                    rm.locked = false;
+                    rm.cleared = true;
+                }
+            }
+        } else {
+            generateDungeon();
+            int floorBonusEnemies = Math.min(3, (currentFloor - 1) / 2);
+            for (Room rm : rooms) {
+                if (rm.id != 0) {
+                    rm.enemyCount += floorBonusEnemies;
+                }
+            }
+            placeFloorStairs();
+
+            Room startRoom = rooms.get(0);
+            int[] startTile = findRandomFloorTileInRoom(startRoom);
+            playerX = startTile[1] * TILE_SIZE + (TILE_SIZE - playerSize) / 2f;
+            playerY = startTile[0] * TILE_SIZE + (TILE_SIZE - playerSize) / 2f;
+
+            enemies.clear();
+            foodItems.clear();
+            populateCorridorsAndDeadEnds();
+            spawnInitialFood();
+        }
+
+        if (fromDownStairs && stairsUpTile != null) {
+            placePlayerNearTile(stairsUpTile);
+            int rId = roomIdMap[stairsUpTile[0]][stairsUpTile[1]];
+            currentRoomIndex = rId;
+            if (rId >= 0 && rId < rooms.size()) rooms.get(rId).visited = true;
+            showBanner("Этаж " + currentFloor);
+        } else if (!fromDownStairs && stairsDownTile != null) {
+            placePlayerNearTile(stairsDownTile);
+            int rId = roomIdMap[stairsDownTile[0]][stairsDownTile[1]];
+            currentRoomIndex = rId;
+            if (rId >= 0 && rId < rooms.size()) rooms.get(rId).visited = true;
+            showBanner("Этаж " + currentFloor);
+        }
+
+        floorTransitionCooldown = 0.8f;
+        saveCurrentFloorState();
+    }
+
+    private void checkStairTransitions(float dt) {
+        if (floorTransitionCooldown > 0f) {
+            floorTransitionCooldown = Math.max(0f, floorTransitionCooldown - dt);
+        }
+        if (stairLockedBannerCooldown > 0f) {
+            stairLockedBannerCooldown = Math.max(0f, stairLockedBannerCooldown - dt);
+        }
+        if (floorTransitionCooldown > 0f) return;
+
+        float pCenterX = playerX + playerSize / 2f;
+        float pCenterY = playerY + playerSize / 2f;
+        int pCol = (int) (pCenterX / TILE_SIZE);
+        int pRow = (int) (pCenterY / TILE_SIZE);
+
+        if (stairsDownTile != null && pRow == stairsDownTile[0] && pCol == stairsDownTile[1]) {
+            if (isStairTileLocked(stairsDownTile)) {
+                if (stairLockedBannerCooldown <= 0f) {
+                    showBanner("Спуск заперт! Зачистите комнату от врагов");
+                    stairLockedBannerCooldown = 1.4f;
+                }
+                return;
+            }
+            enterFloor(currentFloor + 1, true);
+            return;
+        }
+
+        if (stairsUpTile != null && pRow == stairsUpTile[0] && pCol == stairsUpTile[1]) {
+            if (isStairTileLocked(stairsUpTile)) {
+                if (stairLockedBannerCooldown <= 0f) {
+                    showBanner("Подъём заперт! Зачистите комнату от врагов");
+                    stairLockedBannerCooldown = 1.4f;
+                }
+                return;
+            }
+            if (currentFloor > 1) {
+                enterFloor(currentFloor - 1, false);
+            } else if (stairLockedBannerCooldown <= 0f) {
+                showBanner("Выход на поверхность (Этаж 1)");
+                stairLockedBannerCooldown = 1.4f;
+            }
+        }
+    }
     }
 
     // --- ГЕНЕРАЦИЯ ПОДЗЕМЕЛЬЯ В СТИЛЕ SHATTERED PIXEL DUNGEON ---
@@ -1931,6 +2211,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
         }
 
+        checkStairTransitions(dt);
+
         // 2. Камера (в мировых координатах с учётом текущего масштаба)
         float viewWorldW = screenWidth / cameraZoom;
         float viewWorldH = screenHeight / cameraZoom;
@@ -2216,6 +2498,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                             canvas.drawRect(drawX, drawY, drawX + TILE_SIZE, drawY + TILE_SIZE, floorPaint);
                             canvas.drawLine(drawX, drawY, drawX + TILE_SIZE, drawY, gridPaint);
                             canvas.drawLine(drawX, drawY, drawX, drawY + TILE_SIZE, gridPaint);
+
+                            if (stairsDownTile != null && stairsDownTile[0] == r && stairsDownTile[1] == c) {
+                                drawStaircaseTile(canvas, drawX, drawY, TILE_SIZE, false, isStairTileLocked(stairsDownTile));
+                            } else if (stairsUpTile != null && stairsUpTile[0] == r && stairsUpTile[1] == c) {
+                                drawStaircaseTile(canvas, drawX, drawY, TILE_SIZE, true, isStairTileLocked(stairsUpTile));
+                            }
                         }
                     }
                 }
@@ -2307,6 +2595,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         drawCircularStat(canvas, foodCenterX, topCenterY, ringRadius, strokeW, hungerPercent, hungerPaint, false);
 
         canvas.drawText("" + kills, screenWidth / 2f, 75f, killPaint);
+        canvas.drawText("Этаж " + currentFloor, pauseBtnRect.right + 98f, 206f, textPaint);
 
         if (statusBannerTimer > 0f && !statusBannerText.isEmpty()) {
             canvas.drawText(statusBannerText, screenWidth / 2f, 162f, textPaint);
@@ -2445,6 +2734,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         float px = left + pad + normX * innerSize;
         float py = top + pad + normY * innerSize;
 
+        if (stairsDownTile != null) {
+            float sx = left + pad + ((stairsDownTile[1] + 0.5f) / worldCols) * innerSize;
+            float sy = top + pad + ((stairsDownTile[0] + 0.5f) / worldRows) * innerSize;
+            iconDetailPaint.setColor(isStairTileLocked(stairsDownTile)
+                    ? Color.parseColor("#FF5252") : Color.parseColor("#FF9800"));
+            canvas.drawRect(sx - 3f, sy - 3f, sx + 3f, sy + 3f, iconDetailPaint);
+        }
+        if (stairsUpTile != null) {
+            float sx = left + pad + ((stairsUpTile[1] + 0.5f) / worldCols) * innerSize;
+            float sy = top + pad + ((stairsUpTile[0] + 0.5f) / worldRows) * innerSize;
+            iconDetailPaint.setColor(isStairTileLocked(stairsUpTile)
+                    ? Color.parseColor("#FF5252") : Color.parseColor("#64B5F6"));
+            canvas.drawCircle(sx, sy, 3.2f, iconDetailPaint);
+        }
+
         iconDetailPaint.setColor(Color.WHITE);
         canvas.drawCircle(px, py, 4.2f, iconDetailPaint);
 
@@ -2481,6 +2785,41 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         String dashLabel = ready ? "РЫВОК" : String.format("%.1f", dashCooldownTimer);
         float dashTextY = dashBtnRect.centerY() - (menuTextPaint.descent() + menuTextPaint.ascent()) / 2f;
         canvas.drawText(dashLabel, dashBtnRect.centerX(), dashTextY, menuTextPaint);
+    }
+
+
+    private void drawStaircaseTile(Canvas canvas, float x, float y, float size, boolean isUp, boolean locked) {
+        float pad = size * 0.14f;
+        iconRect.set(x + pad, y + pad, x + size - pad, y + size - pad);
+
+        // Фон клетки лестницы (уходящий вглубь тёмный проём для спуска или светлый просвет для подъёма)
+        iconFillPaint.setColor(isUp ? Color.parseColor("#3E3223") : Color.parseColor("#120D08"));
+        canvas.drawRect(iconRect, iconFillPaint);
+
+        int steps = 5;
+        float stepH = iconRect.height() / steps;
+
+        for (int i = 0; i < steps; i++) {
+            float sy = isUp
+                    ? (iconRect.top + i * stepH)
+                    : (iconRect.top + i * stepH);
+            float inset = isUp
+                    ? ((steps - 1 - i) * (iconRect.width() * 0.06f))
+                    : (i * (iconRect.width() * 0.06f));
+
+            int shade = isUp
+                    ? Color.rgb(195 - i * 18, 152 - i * 15, 92 - i * 10)
+                    : Color.rgb(150 - i * 24, 102 - i * 18, 52 - i * 10);
+            iconFillPaint.setColor(shade);
+            canvas.drawRect(iconRect.left + inset, sy, iconRect.right - inset, sy + stepH - 2f, iconFillPaint);
+        }
+
+        // Рамка состояния лестницы (красная при запертой комнате, иначе акцентная)
+        iconStrokePaint.setColor(locked
+                ? Color.parseColor("#FF5252")
+                : (isUp ? Color.parseColor("#90CAF9") : Color.parseColor("#FFB74D")));
+        iconStrokePaint.setStrokeWidth(locked ? 5f : 3f);
+        canvas.drawRect(iconRect, iconStrokePaint);
     }
 
     private void drawBagIcon(Canvas canvas, RectF bounds) {
