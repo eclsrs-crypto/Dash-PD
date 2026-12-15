@@ -1247,7 +1247,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
         }
     }
-    }
 
     // --- ГЕНЕРАЦИЯ ПОДЗЕМЕЛЬЯ В СТИЛЕ SHATTERED PIXEL DUNGEON ---
     private void generateDungeon() {
