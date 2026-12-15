@@ -14,7 +14,6 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Queue;
@@ -31,8 +30,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
     // --- КОНСТАНТЫ МИРА (ФОРМАТ SHATTERED PIXEL DUNGEON) ---
     private final int TILE_SIZE = 120;   // Размер одного тайла в пикселях
-    private final int WORLD_COLS = 48;   // Общая ширина этажа в тайлах
-    private final int WORLD_ROWS = 48;   // Общая высота этажа в тайлах
+    private final int WORLD_COLS = 56;   // Общая ширина этажа в тайлах
+    private final int WORLD_ROWS = 56;   // Общая высота этажа в тайлах
 
     private int screenWidth;
     private int screenHeight;
@@ -311,7 +310,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private long playerLastRangedTime = 0;
 
     // --- ЕДА ---
-    private float foodX, foodY;
+    private final List<float[]> foodItems = new ArrayList<>();
     private final float foodSize = 60f;
 
     // --- СПИСОК ВРАГОВ ---
@@ -338,9 +337,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
         // Настройка цветов
         bgPaint.setColor(Color.parseColor("#141414"));
-        corridorFloorPaint.setColor(Color.parseColor("#212121"));
-        roomFloorPaint.setColor(Color.parseColor("#262626"));
-        gridPaint.setColor(Color.parseColor("#2E2E2E"));
+        corridorFloorPaint.setColor(Color.parseColor("#232323"));
+        roomFloorPaint.setColor(Color.parseColor("#282828"));
+        gridPaint.setColor(Color.parseColor("#323232"));
         gridPaint.setStrokeWidth(1.5f);
 
         wallPaint.setColor(Color.parseColor("#4A4A4A"));
@@ -698,8 +697,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         showBanner("Комната зачищена! Появился лут");
     }
 
-    private void spawnDeadEndLoot() {
-        // В тупиках коридоров с высокой вероятностью лежит тайник с предметом
+    private void populateCorridorsAndDeadEnds() {
+        int[][] dirs = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+        List<int[]> deadEnds = new ArrayList<>();
+        List<int[]> corridorTiles = new ArrayList<>();
+
         for (int r = 1; r < worldRows - 1; r++) {
             for (int c = 1; c < worldCols - 1; c++) {
                 if (worldMap[r][c] != 2 || isDoorTile[r][c]) continue;
@@ -709,11 +711,57 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 if (worldMap[r][c - 1] != 1) openNeighbors++;
                 if (worldMap[r][c + 1] != 1) openNeighbors++;
 
-                if (openNeighbors == 1 && random.nextInt(100) < 65) {
-                    float lx = c * TILE_SIZE + (TILE_SIZE - 56f) / 2f;
-                    float ly = r * TILE_SIZE + (TILE_SIZE - 56f) / 2f;
-                    lootDrops.add(new LootDrop(lx, ly, 56f, generateRandomLoot()));
+                corridorTiles.add(new int[]{r, c});
+                if (openNeighbors == 1) {
+                    deadEnds.add(new int[]{r, c});
                 }
+            }
+        }
+
+        // В тупиках коридоров почти всегда лежит тайник с лутом
+        for (int[] de : deadEnds) {
+            if (random.nextInt(100) < 85) {
+                float lx = de[1] * TILE_SIZE + (TILE_SIZE - 56f) / 2f;
+                float ly = de[0] * TILE_SIZE + (TILE_SIZE - 56f) / 2f;
+                lootDrops.add(new LootDrop(lx, ly, 56f, generateRandomLoot()));
+            }
+        }
+
+        // Дополнительно раскладываем редкие находки и еду по длинным коридорам
+        int placedCorridorLoot = 0;
+        for (int[] ct : corridorTiles) {
+            if (placedCorridorLoot >= 6) break;
+            if (Math.hypot(ct[1] * TILE_SIZE - playerX, ct[0] * TILE_SIZE - playerY) < TILE_SIZE * 4f) continue;
+
+            int roll = random.nextInt(100);
+            if (roll < 7) {
+                float lx = ct[1] * TILE_SIZE + (TILE_SIZE - 54f) / 2f;
+                float ly = ct[0] * TILE_SIZE + (TILE_SIZE - 54f) / 2f;
+                lootDrops.add(new LootDrop(lx, ly, 54f, generateRandomLoot()));
+                placedCorridorLoot++;
+            } else if (roll < 13) {
+                float fx = ct[1] * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
+                float fy = ct[0] * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
+                foodItems.add(new float[]{fx, fy});
+            }
+        }
+
+        // Небольшие патрули в коридорах вдали от стартовой комнаты
+        int patrolSpawned = 0;
+        for (int[] ct : corridorTiles) {
+            if (patrolSpawned >= 4) break;
+            int r = ct[0];
+            int c = ct[1];
+            int openAdj = 0;
+            for (int[] d : dirs) {
+                if (worldMap[r + d[0]][c + d[1]] != 1) openAdj++;
+            }
+            if (openAdj >= 2 && Math.hypot(c * TILE_SIZE - playerX, r * TILE_SIZE - playerY) > TILE_SIZE * 7f
+                    && random.nextInt(100) < 12) {
+                float ex = c * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
+                float ey = r * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
+                enemies.add(new Enemy(ex, ey, 60f, 45f, 145f));
+                patrolSpawned++;
             }
         }
     }
@@ -882,8 +930,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         currentRoomIndex = startRoom.id;
         startRoom.visited = true;
 
+        enemies.clear();
+        foodItems.clear();
         initStartingGear();
-        spawnDeadEndLoot();
+        populateCorridorsAndDeadEnds();
 
         currentHp = getMaxHp();
         currentHunger = maxHunger;
@@ -895,7 +945,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         kills = 0;
         playerLastMeleeTime = 0;
         playerLastRangedTime = 0;
-        enemies.clear();
         isGameOver = false;
         isPaused = false;
         isCharWindowOpen = false;
@@ -906,7 +955,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         joystickPointerId = MotionEvent.INVALID_POINTER_ID;
         pendingReset = false;
 
-        spawnFood();
+        spawnInitialFood();
     }
 
     // --- ГЕНЕРАЦИЯ ПОДЗЕМЕЛЬЯ В СТИЛЕ SHATTERED PIXEL DUNGEON ---
@@ -923,11 +972,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             Arrays.fill(roomIdMap[r], -1);
         }
 
-        // 1. Размещаем от 8 до 11 комнат разных размеров и форм
-        int targetRooms = 8 + random.nextInt(4);
+        // 1. Размещаем от 10 до 14 комнат разных размеров и форм на большом этаже
+        int targetRooms = 10 + random.nextInt(5);
         int attempts = 0;
 
-        while (rooms.size() < targetRooms && attempts < 400) {
+        while (rooms.size() < targetRooms && attempts < 550) {
             attempts++;
             int rw = 5 + random.nextInt(6); // Ширина комнаты: от 5 до 10 тайлов
             int rh = 5 + random.nextInt(6); // Высота комнаты: от 5 до 10 тайлов
@@ -943,10 +992,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             RoomShape shape = pickRoomShape(rw, rh);
             Room candidate = new Room(rooms.size(), left, top, right, bottom, shape);
 
-            // Оставляем минимум 3 тайла между комнатами для стен и извилистых коридоров
+            // Оставляем минимум 4 тайла между комнатами для длинных и извилистых коридоров
             boolean overlaps = false;
             for (Room existing : rooms) {
-                if (candidate.intersectsWithMargin(existing, 3)) {
+                if (candidate.intersectsWithMargin(existing, 4)) {
                     overlaps = true;
                     break;
                 }
@@ -968,8 +1017,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
         // Страховка на случай плотной генерации
         if (rooms.size() < 2) {
-            Room fallback = new Room(rooms.size(), 30, 30, 36, 36, RoomShape.RECTANGLE);
-            if (!rooms.isEmpty() && fallback.intersectsWithMargin(rooms.get(0), 2)) {
+            Room fallback = new Room(rooms.size(), 34, 34, 40, 40, RoomShape.RECTANGLE);
+            if (!rooms.isEmpty() && fallback.intersectsWithMargin(rooms.get(0), 3)) {
                 fallback = new Room(rooms.size(), 4, 4, 10, 10, RoomShape.RECTANGLE);
             }
             carveRoom(fallback);
@@ -977,7 +1026,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             rooms.add(fallback);
         }
 
-        // 2. Соединяем комнаты коридорами (остовное дерево + 2-3 петли как в Shattered PD)
+        // 2. Соединяем комнаты коридорами (остовное дерево + дополнительные петли)
         int n = rooms.size();
         boolean[] connected = new boolean[n];
         connected[0] = true;
@@ -1011,22 +1060,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
         }
 
-        // Добавляем 2-3 дополнительных прохода, чтобы уровень не был строго линейным
-        int extraLoops = 2 + random.nextInt(2);
+        // Добавляем 4-6 дополнительных проходов и обходных галерей для разветвлённой сети коридоров
+        int extraLoops = 4 + random.nextInt(3);
         for (int l = 0; l < extraLoops && n >= 3; l++) {
             int a = random.nextInt(n);
             int b = random.nextInt(n);
             if (a != b) {
                 int dist = Math.abs(rooms.get(a).centerC() - rooms.get(b).centerC())
                          + Math.abs(rooms.get(a).centerR() - rooms.get(b).centerR());
-                if (dist <= 26) {
+                if (dist <= 34) {
                     carveCorridorBetweenRooms(rooms.get(a), rooms.get(b));
                 }
             }
         }
 
-        // 3. Добавляем тупиковые ответвления коридоров (от 4 до 7 тупиков)
-        int deadEndsTarget = 4 + random.nextInt(4);
+        // 3. Добавляем развилки и тупиковые ответвления коридоров (от 9 до 14 тупиков)
+        int deadEndsTarget = 9 + random.nextInt(6);
         carveDeadEndCorridors(deadEndsTarget);
 
         // 4. Расставляем двери на стыках комнат и коридоров
@@ -1146,11 +1195,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         int c = start[1];
         carveCorridorTile(r, c);
 
-        // Прокладываем коридор с 1-2 изгибами, обходя интерьеры других комнат
+        // Прокладываем коридор с частыми плавными изгибами для длинных маршрутов между залами
         int safety = 0;
         boolean horizontalFirst = random.nextBoolean();
 
-        while ((r != end[0] || c != end[1]) && safety < 300) {
+        while ((r != end[0] || c != end[1]) && safety < 360) {
             safety++;
             int nextR = r;
             int nextC = c;
@@ -1170,7 +1219,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
 
             // Случайный изгиб коридора для естественной геометрии подземелья
-            if (safety % 4 == 0 && random.nextInt(100) < 35) {
+            if (safety % 3 == 0 && random.nextInt(100) < 45) {
                 horizontalFirst = !horizontalFirst;
             }
 
@@ -1200,7 +1249,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         int attempts = 0;
         int[][] dirs = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 
-        while (created < targetDeadEnds && attempts < 500) {
+        while (created < targetDeadEnds && attempts < 800) {
             attempts++;
             int startR = 2 + random.nextInt(worldRows - 4);
             int startC = 2 + random.nextInt(worldCols - 4);
@@ -1209,7 +1258,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             if (worldMap[startR][startC] != 2) continue;
 
             int[] dir = dirs[random.nextInt(4)];
-            int branchLen = 3 + random.nextInt(5); // Длина тупика 3-7 тайлов
+            int branchLen = 4 + random.nextInt(6); // Длина ответвления 4-9 тайлов
 
             boolean canBuild = true;
             int curR = startR;
@@ -1246,8 +1295,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 for (int step = 1; step <= branchLen; step++) {
                     curR += dir[0];
                     curC += dir[1];
-                    // Небольшой поворот на последнем шаге для части тупиков
-                    if (step == branchLen && branchLen >= 4 && random.nextBoolean()) {
+                    // Поворот для формирования Г-образных карманов и ответвлений
+                    if ((step == branchLen || step == branchLen / 2 + 1) && branchLen >= 4 && random.nextInt(100) < 60) {
                         int[] turn = (dir[0] != 0)
                                 ? new int[]{0, random.nextBoolean() ? 1 : -1}
                                 : new int[]{random.nextBoolean() ? 1 : -1, 0};
@@ -1262,6 +1311,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                             if (adj == 0) {
                                 carveCorridorTile(curR, curC);
                                 carveCorridorTile(tr, tc);
+                                if (step < branchLen) {
+                                    dir = turn;
+                                    curR = tr;
+                                    curC = tc;
+                                    continue;
+                                }
                                 break;
                             }
                         }
@@ -1334,7 +1389,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     }
 
     // --- СПАВН ЕДЫ ---
-    private void spawnFood() {
+    private void spawnInitialFood() {
+        int targetFood = 4;
+        for (int f = 0; f < targetFood; f++) {
+            addRandomFoodItem();
+        }
+    }
+
+    private void addRandomFoodItem() {
         int c = 0, r = 0;
         int attempts = 0;
         while (attempts < 200) {
@@ -1347,8 +1409,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 break;
             }
         }
-        foodX = c * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
-        foodY = r * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
+        float fx = c * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
+        float fy = r * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
+        foodItems.add(new float[]{fx, fy});
     }
 
     private boolean isAnyRoomLocked() {
@@ -1925,7 +1988,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
         }
 
-        // Подбор лута из комнат и тайников
+        // Подбор лута из комнат, коридоров и тайников
         for (int i = lootDrops.size() - 1; i >= 0; i--) {
             LootDrop drop = lootDrops.get(i);
             if (playerX < drop.x + drop.size && playerX + playerSize > drop.x &&
@@ -1944,14 +2007,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         }
 
         // 6. Подбор еды
-        if (playerX < foodX + foodSize && playerX + playerSize > foodX &&
-            playerY < foodY + foodSize && playerY + playerSize > foodY) {
+        for (int i = foodItems.size() - 1; i >= 0; i--) {
+            float[] fPos = foodItems.get(i);
+            float fx = fPos[0];
+            float fy = fPos[1];
+            if (playerX < fx + foodSize && playerX + playerSize > fx &&
+                playerY < fy + foodSize && playerY + playerSize > fy) {
 
-            currentHunger = Math.min(maxHunger, currentHunger + 30f);
-            if (currentHunger >= maxHunger) {
-                regenTimer = regenDuration;
+                currentHunger = Math.min(maxHunger, currentHunger + 30f);
+                if (currentHunger >= maxHunger) {
+                    regenTimer = regenDuration;
+                }
+                foodItems.remove(i);
+                addRandomFoodItem();
             }
-            spawnFood();
         }
     }
 
@@ -2080,8 +2149,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 }
 
                 // Еда
-                canvas.drawRect(foodX - cameraX, foodY - cameraY,
-                        foodX + foodSize - cameraX, foodY + foodSize - cameraY, foodPaint);
+                for (float[] fPos : foodItems) {
+                    canvas.drawRect(fPos[0] - cameraX, fPos[1] - cameraY,
+                            fPos[0] + foodSize - cameraX, fPos[1] + foodSize - cameraY, foodPaint);
+                }
 
                 // Лут в комнатах и тупиках
                 for (LootDrop drop : lootDrops) {
