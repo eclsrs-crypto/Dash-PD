@@ -14,6 +14,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Queue;
@@ -718,31 +719,41 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
         }
 
-        // В тупиках коридоров почти всегда лежит тайник с лутом
-        for (int[] de : deadEnds) {
-            if (random.nextInt(100) < 85) {
-                float lx = de[1] * TILE_SIZE + (TILE_SIZE - 56f) / 2f;
-                float ly = de[0] * TILE_SIZE + (TILE_SIZE - 56f) / 2f;
+        // Лут в коридорах и тупиках появляется редко (35% шанс за забег) и строго не более 1 штуки за раз
+        if (random.nextInt(100) < 35) {
+            List<int[]> lootCandidates = new ArrayList<>();
+            for (int[] de : deadEnds) {
+                if (Math.hypot(de[1] * TILE_SIZE - playerX, de[0] * TILE_SIZE - playerY) >= TILE_SIZE * 4f) {
+                    lootCandidates.add(de);
+                }
+            }
+            if (lootCandidates.isEmpty()) {
+                for (int[] ct : corridorTiles) {
+                    if (Math.hypot(ct[1] * TILE_SIZE - playerX, ct[0] * TILE_SIZE - playerY) >= TILE_SIZE * 4f) {
+                        lootCandidates.add(ct);
+                    }
+                }
+            }
+            if (!lootCandidates.isEmpty()) {
+                int[] chosen = lootCandidates.get(random.nextInt(lootCandidates.size()));
+                float lx = chosen[1] * TILE_SIZE + (TILE_SIZE - 56f) / 2f;
+                float ly = chosen[0] * TILE_SIZE + (TILE_SIZE - 56f) / 2f;
                 lootDrops.add(new LootDrop(lx, ly, 56f, generateRandomLoot()));
             }
         }
 
-        // Дополнительно раскладываем редкие находки и еду по длинным коридорам
-        int placedCorridorLoot = 0;
+        // Редкая еда в коридорах вдали от старта
+        Collections.shuffle(corridorTiles, random);
+        int placedCorridorFood = 0;
         for (int[] ct : corridorTiles) {
-            if (placedCorridorLoot >= 6) break;
+            if (placedCorridorFood >= 2) break;
             if (Math.hypot(ct[1] * TILE_SIZE - playerX, ct[0] * TILE_SIZE - playerY) < TILE_SIZE * 4f) continue;
 
-            int roll = random.nextInt(100);
-            if (roll < 7) {
-                float lx = ct[1] * TILE_SIZE + (TILE_SIZE - 54f) / 2f;
-                float ly = ct[0] * TILE_SIZE + (TILE_SIZE - 54f) / 2f;
-                lootDrops.add(new LootDrop(lx, ly, 54f, generateRandomLoot()));
-                placedCorridorLoot++;
-            } else if (roll < 13) {
+            if (random.nextInt(100) < 5) {
                 float fx = ct[1] * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
                 float fy = ct[0] * TILE_SIZE + (TILE_SIZE - foodSize) / 2f;
                 foodItems.add(new float[]{fx, fy});
+                placedCorridorFood++;
             }
         }
 
@@ -2586,4 +2597,5 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             this.speed = speed;
         }
     }
+
 }
