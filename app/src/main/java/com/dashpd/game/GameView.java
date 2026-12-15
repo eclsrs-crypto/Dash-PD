@@ -157,6 +157,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private final Paint lootDropPaint = new Paint();
     private final Paint projectilePaint = new Paint();
     private final Paint enemyPaint = new Paint();
+    private final Paint enemyHpBgPaint = new Paint();
+    private final Paint enemyHpFillPaint = new Paint();
+    private final Paint enemyProjectilePaint = new Paint();
     private final Paint hudBgPaint = new Paint();
     private final Paint hpPaint = new Paint();
     private final Paint hungerPaint = new Paint();
@@ -282,8 +285,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
     private static class Projectile {
         float x, y, vx, vy, radius, damage, life;
+        final boolean fromEnemy;
 
         Projectile(float x, float y, float vx, float vy, float radius, float damage, float life) {
+            this(x, y, vx, vy, radius, damage, life, false);
+        }
+
+        Projectile(float x, float y, float vx, float vy, float radius, float damage, float life, boolean fromEnemy) {
             this.x = x;
             this.y = y;
             this.vx = vx;
@@ -291,6 +299,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             this.radius = radius;
             this.damage = damage;
             this.life = life;
+            this.fromEnemy = fromEnemy;
         }
     }
 
@@ -399,6 +408,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         lootDropPaint.setColor(Color.parseColor("#FFD54F"));
         projectilePaint.setColor(Color.parseColor("#64B5F6"));
         enemyPaint.setColor(Color.parseColor("#F44336"));
+        enemyHpBgPaint.setColor(Color.parseColor("#AA1A1A1A"));
+        enemyHpFillPaint.setColor(Color.parseColor("#FF5252"));
+        enemyProjectilePaint.setColor(Color.parseColor("#FF7043"));
 
         hudBgPaint.setColor(Color.parseColor("#AA000000"));
         hpPaint.setColor(Color.parseColor("#F44336"));
@@ -807,9 +819,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
             if (openAdj >= 2 && Math.hypot(c * TILE_SIZE - playerX, r * TILE_SIZE - playerY) > TILE_SIZE * 7f
                     && random.nextInt(100) < 12) {
-                float ex = c * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
-                float ey = r * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
-                enemies.add(new Enemy(ex, ey, 60f, 45f, 145f, -1));
+                float centerX = c * TILE_SIZE + TILE_SIZE / 2f;
+                float centerY = r * TILE_SIZE + TILE_SIZE / 2f;
+                float hpScale = 1f + (currentFloor - 1) * 0.15f;
+                enemies.add(createEnemy(pickEnemyTypeForDungeon(true), centerX, centerY, -1, hpScale));
                 patrolSpawned++;
             }
         }
@@ -1709,6 +1722,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     // --- СПАВН ВРАГОВ В КОМНАТЕ ---
     private void spawnRoomEnemies(Room room) {
         int count = room.enemyCount;
+        float hpScale = 1f + (currentFloor - 1) * 0.15f;
         for (int i = 0; i < count; i++) {
             int attempts = 0;
             while (attempts < 60) {
@@ -1720,12 +1734,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                     continue;
                 }
 
-                float eX = tc * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
-                float eY = tr * TILE_SIZE + (TILE_SIZE - 60f) / 2f;
+                float centerX = tc * TILE_SIZE + TILE_SIZE / 2f;
+                float centerY = tr * TILE_SIZE + TILE_SIZE / 2f;
 
                 // Не спавним врага прямо на голове у игрока
-                if (Math.hypot(eX - playerX, eY - playerY) > TILE_SIZE * 1.6f) {
-                    enemies.add(new Enemy(eX, eY, 60f, 50f, 150f, room.id));
+                if (Math.hypot(centerX - (playerX + playerSize / 2f), centerY - (playerY + playerSize / 2f)) > TILE_SIZE * 1.6f) {
+                    EnemyType pickedType = pickEnemyTypeForDungeon(false);
+                    enemies.add(createEnemy(pickedType, centerX, centerY, room.id, hpScale));
                     break;
                 }
             }
@@ -2149,7 +2164,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         // Дальний бой (автовыстрел в ближайшего врага при наличии оружия дальнего боя)
         tryRangedAttack(currentTime);
 
-        // Обновление снарядов
+        // Обновление снарядов (игрока и врагов-стрелков)
         for (int i = projectiles.size() - 1; i >= 0; i--) {
             Projectile p = projectiles.get(i);
             p.x += p.vx * dt;
@@ -2162,17 +2177,26 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
             }
 
             boolean hit = false;
-            for (int j = enemies.size() - 1; j >= 0; j--) {
-                Enemy e = enemies.get(j);
-                if (p.x + p.radius > e.x && p.x - p.radius < e.x + e.size
-                        && p.y + p.radius > e.y && p.y - p.radius < e.y + e.size) {
-                    e.hp -= p.damage;
+            if (p.fromEnemy) {
+                if (dashActiveTimer <= 0f
+                        && p.x + p.radius > playerX && p.x - p.radius < playerX + playerSize
+                        && p.y + p.radius > playerY && p.y - p.radius < playerY + playerSize) {
+                    currentHp -= p.damage;
                     hit = true;
-                    if (e.hp <= 0) {
-                        enemies.remove(j);
-                        kills++;
+                }
+            } else {
+                for (int j = enemies.size() - 1; j >= 0; j--) {
+                    Enemy e = enemies.get(j);
+                    if (p.x + p.radius > e.x && p.x - p.radius < e.x + e.size
+                            && p.y + p.radius > e.y && p.y - p.radius < e.y + e.size) {
+                        e.hp -= p.damage;
+                        hit = true;
+                        if (e.hp <= 0) {
+                            enemies.remove(j);
+                            kills++;
+                        }
+                        break;
                     }
-                    break;
                 }
             }
             if (hit) {
@@ -2327,6 +2351,26 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 }
             }
 
+            // Дальняя атака для ARCHER
+            if (e.type == EnemyType.ARCHER && currentTime - e.lastRangedTime >= e.type.rangedCooldownMs) {
+                float eCenterX = e.x + e.size / 2f;
+                float eCenterY = e.y + e.size / 2f;
+                float pCenterX = playerX + playerSize / 2f;
+                float pCenterY = playerY + playerSize / 2f;
+                float toPlayerDist = (float) Math.hypot(pCenterX - eCenterX, pCenterY - eCenterY);
+                if (toPlayerDist <= e.type.rangedRange && toPlayerDist > 10f) {
+                    e.lastRangedTime = currentTime;
+                    float ndx = (pCenterX - eCenterX) / toPlayerDist;
+                    float ndy = (pCenterY - eCenterY) / toPlayerDist;
+                    float boltSpeed = 460f;
+                    projectiles.add(new Projectile(
+                            eCenterX, eCenterY,
+                            ndx * boltSpeed, ndy * boltSpeed,
+                            10f, e.contactDamage * 0.85f, 1.35f, true
+                    ));
+                }
+            }
+
             // Бой (AABB)
             if (playerX < e.x + e.size && playerX + playerSize > e.x &&
                 playerY < e.y + e.size && playerY + playerSize > e.y) {
@@ -2342,9 +2386,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                     }
                 }
 
-                if (dashActiveTimer <= 0f && currentTime - e.lastAttackTime >= 1000) {
+                if (dashActiveTimer <= 0f && currentTime - e.lastAttackTime >= e.attackCooldownMs) {
                     e.lastAttackTime = currentTime;
-                    currentHp -= 15f;
+                    currentHp -= e.contactDamage;
                 }
             }
         }
@@ -2538,15 +2582,43 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                     drawItemGraphic(canvas, drop.item, iconRect);
                 }
 
-                // Враги
+                // Враги (разные цвета, формы и полоска HP при ранении)
                 for (Enemy e : enemies) {
-                    canvas.drawRect(e.x - cameraX, e.y - cameraY,
-                            e.x + e.size - cameraX, e.y + e.size - cameraY, enemyPaint);
+                    float ex = e.x - cameraX;
+                    float ey = e.y - cameraY;
+                    iconFillPaint.setColor(e.color);
+
+                    if (e.type == EnemyType.RAT) {
+                        iconRect.set(ex, ey, ex + e.size, ey + e.size);
+                        canvas.drawOval(iconRect, iconFillPaint);
+                    } else if (e.type == EnemyType.PHANTOM) {
+                        iconPath.reset();
+                        iconPath.moveTo(ex + e.size / 2f, ey);
+                        iconPath.lineTo(ex + e.size, ey + e.size / 2f);
+                        iconPath.lineTo(ex + e.size / 2f, ey + e.size);
+                        iconPath.lineTo(ex, ey + e.size / 2f);
+                        iconPath.close();
+                        canvas.drawPath(iconPath, iconFillPaint);
+                    } else if (e.type == EnemyType.ARCHER) {
+                        canvas.drawCircle(ex + e.size / 2f, ey + e.size / 2f, e.size / 2f, iconFillPaint);
+                    } else {
+                        canvas.drawRect(ex, ey, ex + e.size, ey + e.size, iconFillPaint);
+                    }
+
+                    if (e.hp < e.maxHp) {
+                        float barW = e.size;
+                        float barH = 8f;
+                        float barY = ey - 14f;
+                        canvas.drawRect(ex, barY, ex + barW, barY + barH, enemyHpBgPaint);
+                        float ratio = Math.max(0f, Math.min(1f, e.hp / e.maxHp));
+                        canvas.drawRect(ex, barY, ex + barW * ratio, barY + barH, enemyHpFillPaint);
+                    }
                 }
 
-                // Снаряды
+                // Снаряды (игрока и врагов)
                 for (Projectile p : projectiles) {
-                    canvas.drawCircle(p.x - cameraX, p.y - cameraY, p.radius, projectilePaint);
+                    canvas.drawCircle(p.x - cameraX, p.y - cameraY, p.radius,
+                            p.fromEnemy ? enemyProjectilePaint : projectilePaint);
                 }
 
                 // Игрок
@@ -2991,13 +3063,50 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         canvas.drawText("[ RESTART ]", btnX, btnY, restartTextPaint);
     }
 
-    // --- КЛАСС ВРАГА ---
+    // --- ТИПЫ И КЛАСС ВРАГА ---
+    private enum EnemyType {
+        RAT("Крыса", 52f, 34f, 195f, 10f, 1000L, Color.parseColor("#A1887F"), 0f, 0L),
+        BRUTE("Громила", 74f, 95f, 115f, 22f, 1350L, Color.parseColor("#E53935"), 0f, 0L),
+        ARCHER("Стрелок", 58f, 42f, 130f, 12f, 1100L, Color.parseColor("#AB47BC"), TILE_SIZE * 5.2f, 1500L),
+        PHANTOM("Призрак", 60f, 48f, 220f, 16f, 950L, Color.parseColor("#29B6F6"), 0f, 0L);
+
+        final String label;
+        final float defaultSize;
+        final float maxHp;
+        final float speed;
+        final float contactDamage;
+        final long attackCooldownMs;
+        final int color;
+        final float rangedRange;
+        final long rangedCooldownMs;
+
+        EnemyType(String label, float defaultSize, float maxHp, float speed,
+                  float contactDamage, long attackCooldownMs, int color,
+                  float rangedRange, long rangedCooldownMs) {
+            this.label = label;
+            this.defaultSize = defaultSize;
+            this.maxHp = maxHp;
+            this.speed = speed;
+            this.contactDamage = contactDamage;
+            this.attackCooldownMs = attackCooldownMs;
+            this.color = color;
+            this.rangedRange = rangedRange;
+            this.rangedCooldownMs = rangedCooldownMs;
+        }
+    }
+
     private static class Enemy {
+        final EnemyType type;
         float x, y;
         float size;
         float hp;
+        final float maxHp;
         float speed;
+        final float contactDamage;
+        final long attackCooldownMs;
+        final int color;
         long lastAttackTime = 0;
+        long lastRangedTime = 0;
 
         final int homeRoomId;
         float pathTimer = 0f;
@@ -3005,13 +3114,53 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         int targetC = -1;
 
         Enemy(float x, float y, float size, float hp, float speed, int homeRoomId) {
+            this(EnemyType.BRUTE, x, y, size, hp, speed, 15f, 1000L, Color.parseColor("#F44336"), homeRoomId);
+        }
+
+        Enemy(EnemyType type, float x, float y, float size, float hp, float speed,
+              float contactDamage, long attackCooldownMs, int color, int homeRoomId) {
+            this.type = type;
             this.x = x;
             this.y = y;
             this.size = size;
             this.hp = hp;
+            this.maxHp = hp;
             this.speed = speed;
+            this.contactDamage = contactDamage;
+            this.attackCooldownMs = attackCooldownMs;
+            this.color = color;
             this.homeRoomId = homeRoomId;
         }
+    }
+
+    private EnemyType pickEnemyTypeForDungeon(boolean inCorridor) {
+        int roll = random.nextInt(100);
+        if (inCorridor) {
+            if (roll < 40) return EnemyType.RAT;
+            if (roll < 70) return EnemyType.PHANTOM;
+            if (roll < 88) return EnemyType.ARCHER;
+            return EnemyType.BRUTE;
+        }
+        if (currentFloor == 1) {
+            if (roll < 35) return EnemyType.RAT;
+            if (roll < 65) return EnemyType.BRUTE;
+            if (roll < 85) return EnemyType.ARCHER;
+            return EnemyType.PHANTOM;
+        }
+        if (roll < 22) return EnemyType.RAT;
+        if (roll < 50) return EnemyType.BRUTE;
+        if (roll < 76) return EnemyType.ARCHER;
+        return EnemyType.PHANTOM;
+    }
+
+    private Enemy createEnemy(EnemyType type, float tileCenterX, float tileCenterY, int homeRoomId, float hpScale) {
+        float sz = type.defaultSize;
+        float scaledHp = type.maxHp * hpScale;
+        float scaledSpeed = type.speed * (1f + Math.min(0.25f, (currentFloor - 1) * 0.03f));
+        float scaledDmg = type.contactDamage * (1f + Math.min(0.50f, (currentFloor - 1) * 0.08f));
+        float ex = tileCenterX - sz / 2f;
+        float ey = tileCenterY - sz / 2f;
+        return new Enemy(type, ex, ey, sz, scaledHp, scaledSpeed, scaledDmg, type.attackCooldownMs, type.color, homeRoomId);
     }
 
 }
