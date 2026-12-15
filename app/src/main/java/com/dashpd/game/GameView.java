@@ -30,7 +30,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private final Random random = new Random();
 
     // --- КОНСТАНТЫ МИРА (ФОРМАТ SHATTERED PIXEL DUNGEON) ---
-    private final int TILE_SIZE = 120;   // Размер одного тайла в пикселях
+    private static final int TILE_SIZE = 120;   // Размер одного тайла в пикселях
     private final int WORLD_COLS = 56;   // Общая ширина этажа в тайлах
     private final int WORLD_ROWS = 56;   // Общая высота этажа в тайлах
 
