@@ -1340,6 +1340,34 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     }
 
     private void placeDoorsAtRoomEntrances() {
+        // Сначала выравниваем вырезанные углы Г-образных и крестообразных комнат, если через них прошёл коридор:
+        // если тайл коридора касается одной и той же комнаты сразу с двух перпендикулярных сторон,
+        // включаем этот угол в пол комнаты, чтобы дверной проём оказался ровно в узком горлышке коридора.
+        boolean mergedCorner;
+        do {
+            mergedCorner = false;
+            for (int r = 1; r < worldRows - 1; r++) {
+                for (int c = 1; c < worldCols - 1; c++) {
+                    if (worldMap[r][c] != 2 || roomIdMap[r][c] != -1) continue;
+
+                    int nId = roomIdMap[r - 1][c];
+                    int sId = roomIdMap[r + 1][c];
+                    int wId = roomIdMap[r][c - 1];
+                    int eId = roomIdMap[r][c + 1];
+
+                    int cornerRoomId = -1;
+                    if (nId != -1 && (nId == wId || nId == eId)) cornerRoomId = nId;
+                    else if (sId != -1 && (sId == wId || sId == eId)) cornerRoomId = sId;
+
+                    if (cornerRoomId != -1) {
+                        worldMap[r][c] = 0;
+                        roomIdMap[r][c] = cornerRoomId;
+                        mergedCorner = true;
+                    }
+                }
+            }
+        } while (mergedCorner);
+
         for (int r = 1; r < worldRows - 1; r++) {
             for (int c = 1; c < worldCols - 1; c++) {
                 if (worldMap[r][c] != 2) continue;
@@ -1646,9 +1674,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                                 }
                             }
                         } else if (actionDropBtnRect.contains(touchX, touchY)) {
-                            lootDrops.add(new LootDrop(playerX, playerY, 54f, sel));
                             removeItemEverywhere(sel);
-                            showBanner("Выброшено: " + sel.name);
+                            showBanner("Удалено: " + sel.name);
                         }
                     }
                 }
@@ -2537,7 +2564,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                         ? "Надеть" : "Применить";
                 drawMenuButton(canvas, actionPrimaryBtnRect, primaryLabel);
                 drawMenuButton(canvas, actionHotbarBtnRect, "В хот-бар");
-                drawMenuButton(canvas, actionDropBtnRect, "Выбросить");
+                drawMenuButton(canvas, actionDropBtnRect, "Удалить");
             }
         } else {
             float leftX = charModalRect.left + 36f;
