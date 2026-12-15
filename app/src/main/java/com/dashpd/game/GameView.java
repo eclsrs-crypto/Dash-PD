@@ -1377,13 +1377,24 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 boolean adjRoomW = roomIdMap[r][c - 1] != -1;
                 boolean adjRoomE = roomIdMap[r][c + 1] != -1;
 
-                // Ставим дверь, если тайл коридора вплотную примыкает к комнате и зажат стенами по бокам
+                // Ставим дверь, если тайл коридора вплотную примыкает к комнате:
+                // 1) стандартный дверной проём (стены по обе стороны), либо
+                // 2) угловой вход в комнату, где с одной стороны — комната, а соседний тайл коридора идёт вдоль стены
                 boolean verticalDoor = (adjRoomN || adjRoomS)
                         && worldMap[r][c - 1] == 1 && worldMap[r][c + 1] == 1;
                 boolean horizontalDoor = (adjRoomW || adjRoomE)
                         && worldMap[r - 1][c] == 1 && worldMap[r + 1][c] == 1;
 
-                if (verticalDoor || horizontalDoor) {
+                boolean touchesAnyRoom = adjRoomN || adjRoomS || adjRoomW || adjRoomE;
+                int corridorNeighbors = 0;
+                if (!adjRoomN && worldMap[r - 1][c] == 2) corridorNeighbors++;
+                if (!adjRoomS && worldMap[r + 1][c] == 2) corridorNeighbors++;
+                if (!adjRoomW && worldMap[r][c - 1] == 2) corridorNeighbors++;
+                if (!adjRoomE && worldMap[r][c + 1] == 2) corridorNeighbors++;
+
+                boolean cornerEntranceDoor = touchesAnyRoom && corridorNeighbors <= 1;
+
+                if (verticalDoor || horizontalDoor || cornerEntranceDoor) {
                     isDoorTile[r][c] = true;
                 }
             }
