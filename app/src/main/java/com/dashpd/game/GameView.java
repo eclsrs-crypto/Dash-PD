@@ -1477,54 +1477,135 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         return new int[]{room.centerR(), room.centerC()};
     }
 
+    private boolean inBounds(int r, int c) {
+        return r >= 0 && r < worldRows && c >= 0 && c < worldCols;
+    }
+
+    private boolean isAdjacentToAnyRoom(int r, int c) {
+        for (int dr = -1; dr <= 1; dr++) {
+            for (int dc = -1; dc <= 1; dc++) {
+                if (dr == 0 && dc == 0) continue;
+                int nr = r + dr;
+                int nc = c + dc;
+                if (inBounds(nr, nc) && roomIdMap[nr][nc] != -1) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean wouldWidenCorridor(int r, int c, int prevR, int prevC) {
+        int[][] dirs = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+        int corrNeighbors = 0;
+        for (int[] d : dirs) {
+            int nr = r + d[0];
+            int nc = c + d[1];
+            if (inBounds(nr, nc) && worldMap[nr][nc] == 2 && !(nr == prevR && nc == prevC)) {
+                corrNeighbors++;
+            }
+        }
+        if (corrNeighbors >= 1) {
+            return true;
+        }
+
+        int[][] diagPairs = {
+                {-1, 0, 0, -1, -1, -1},
+                {-1, 0, 0, 1, -1, 1},
+                {1, 0, 0, -1, 1, -1},
+                {1, 0, 0, 1, 1, 1}
+        };
+        for (int[] p : diagPairs) {
+            int r1 = r + p[0], c1 = c + p[1];
+            int r2 = r + p[2], c2 = c + p[3];
+            int r3 = r + p[4], c3 = c + p[5];
+            if (inBounds(r1, c1) && inBounds(r2, c2) && inBounds(r3, c3)
+                    && worldMap[r1][c1] == 2 && worldMap[r2][c2] == 2 && worldMap[r3][c3] == 2) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void carveCorridorBetweenRooms(Room a, Room b) {
         int[] start = findRoomEntranceCandidate(a, b.centerR(), b.centerC());
         int[] end = findRoomEntranceCandidate(b, start[0], start[1]);
 
         int r = start[0];
         int c = start[1];
-        carveCorridorTile(r, c);
+        if (!inBounds(r, c) || roomIdMap[r][c] != -1) return;
+        worldMap[r][c] = 2;
 
-        // Прокладываем коридор с частыми плавными изгибами для длинных маршрутов между залами
         int safety = 0;
         boolean horizontalFirst = random.nextBoolean();
 
-        while ((r != end[0] || c != end[1]) && safety < 360) {
+        while ((r != end[0] || c != end[1]) && safety < 420) {
             safety++;
-            int nextR = r;
-            int nextC = c;
+
+            List<int[]> stepCandidates = new ArrayList<>();
+            int dc = Integer.compare(end[1], c);
+            int dr = Integer.compare(end[0], r);
 
             if (horizontalFirst) {
-                if (c != end[1]) {
-                    nextC += Integer.compare(end[1], c);
-                } else {
-                    nextR += Integer.compare(end[0], r);
-                }
+                if (dc != 0) stepCandidates.add(new int[]{r, c + dc});
+                if (dr != 0) stepCandidates.add(new int[]{r + dr, c});
             } else {
-                if (r != end[0]) {
-                    nextR += Integer.compare(end[0], r);
-                } else {
-                    nextC += Integer.compare(end[1], c);
-                }
+                if (dr != 0) stepCandidates.add(new int[]{r + dr, c});
+                if (dc != 0) stepCandidates.add(new int[]{r, c + dc});
             }
 
-            // Случайный изгиб коридора для естественной геометрии подземелья
-            if (safety % 3 == 0 && random.nextInt(100) < 45) {
+            if (dr == 0) {
+                stepCandidates.add(new int[]{r - 1, c});
+                stepCandidates.add(new int[]{r + 1, c});
+            }
+            if (dc == 0) {
+                stepCandidates.add(new int[]{r, c - 1});
+                stepCandidates.add(new int[]{r, c + 1});
+            }
+
+            if (safety % 4 == 0 && random.nextInt(100) < 40) {
                 horizontalFirst = !horizontalFirst;
             }
 
-            if (nextR < 1 || nextR >= worldRows - 1 || nextC < 1 || nextC >= worldCols - 1) {
+            boolean moved = false;
+            for (int[] cand : stepCandidates) {
+                int nextR = cand[0];
+                int nextC = cand[1];
+
+                if (nextR < 1 || nextR >= worldRows - 1 || nextC < 1 || nextC >= worldCols - 1) {
+                    continue;
+                }
+
+                if (roomIdMap[nextR][nextC] != -1) {
+                    return;
+                }
+
+                if (worldMap[nextR][nextC] == 2) {
+                    r = nextR;
+                    c = nextC;
+                    moved = true;
+                    break;
+                }
+
+                boolean isTargetEntrance = (nextR == end[0] && nextC == end[1]);
+                if (!isTargetEntrance && isAdjacentToAnyRoom(nextR, nextC)) {
+                    continue;
+                }
+
+                if (wouldWidenCorridor(nextR, nextC, r, c)) {
+                    continue;
+                }
+
+                carveCorridorTile(nextR, nextC);
+                r = nextR;
+                c = nextC;
+                moved = true;
                 break;
             }
 
-            // Если на пути оказалась другая комната — просто входим в неё, соединяя граф
-            if (roomIdMap[nextR][nextC] != -1) {
+            if (!moved) {
                 break;
             }
-
-            r = nextR;
-            c = nextC;
-            carveCorridorTile(r, c);
         }
     }
 
@@ -1539,79 +1620,52 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         int attempts = 0;
         int[][] dirs = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 
-        while (created < targetDeadEnds && attempts < 800) {
+        while (created < targetDeadEnds && attempts < 900) {
             attempts++;
             int startR = 2 + random.nextInt(worldRows - 4);
             int startC = 2 + random.nextInt(worldCols - 4);
 
-            // Стартуем ответвление от существующего коридора (не от комнаты)
             if (worldMap[startR][startC] != 2) continue;
+            if (isAdjacentToAnyRoom(startR, startC)) continue;
 
             int[] dir = dirs[random.nextInt(4)];
-            int branchLen = 4 + random.nextInt(6); // Длина ответвления 4-9 тайлов
+            int branchLen = 4 + random.nextInt(5);
 
             boolean canBuild = true;
             int curR = startR;
             int curC = startC;
 
-            // Проверяем, что путь тупика не врежется в комнаты или другие коридоры
             for (int step = 1; step <= branchLen; step++) {
-                curR += dir[0];
-                curC += dir[1];
-                if (curR < 2 || curR >= worldRows - 2 || curC < 2 || curC >= worldCols - 2) {
+                int nextR = curR + dir[0];
+                int nextC = curC + dir[1];
+                if (nextR < 2 || nextR >= worldRows - 2 || nextC < 2 || nextC >= worldCols - 2) {
                     canBuild = false;
                     break;
                 }
-                if (worldMap[curR][curC] != 1) {
+                if (worldMap[nextR][nextC] != 1 || isAdjacentToAnyRoom(nextR, nextC)) {
                     canBuild = false;
                     break;
                 }
-                // Проверяем боковых соседей и клетку впереди, чтобы тупик остался тупиком, а не петлёй
-                int openAdj = 0;
-                for (int[] d : dirs) {
-                    int nr = curR + d[0];
-                    int nc = curC + d[1];
-                    if (worldMap[nr][nc] != 1) openAdj++;
-                }
-                if (openAdj > 1) {
+                if (wouldWidenCorridor(nextR, nextC, curR, curC)) {
                     canBuild = false;
                     break;
                 }
+                curR = nextR;
+                curC = nextC;
             }
 
             if (canBuild) {
                 curR = startR;
                 curC = startC;
                 for (int step = 1; step <= branchLen; step++) {
-                    curR += dir[0];
-                    curC += dir[1];
-                    // Поворот для формирования Г-образных карманов и ответвлений
-                    if ((step == branchLen || step == branchLen / 2 + 1) && branchLen >= 4 && random.nextInt(100) < 60) {
-                        int[] turn = (dir[0] != 0)
-                                ? new int[]{0, random.nextBoolean() ? 1 : -1}
-                                : new int[]{random.nextBoolean() ? 1 : -1, 0};
-                        int tr = curR + turn[0];
-                        int tc = curC + turn[1];
-                        if (tr >= 2 && tr < worldRows - 2 && tc >= 2 && tc < worldCols - 2
-                                && worldMap[tr][tc] == 1) {
-                            int adj = 0;
-                            for (int[] d : dirs) {
-                                if (worldMap[tr + d[0]][tc + d[1]] != 1) adj++;
-                            }
-                            if (adj == 0) {
-                                carveCorridorTile(curR, curC);
-                                carveCorridorTile(tr, tc);
-                                if (step < branchLen) {
-                                    dir = turn;
-                                    curR = tr;
-                                    curC = tc;
-                                    continue;
-                                }
-                                break;
-                            }
-                        }
+                    int nextR = curR + dir[0];
+                    int nextC = curC + dir[1];
+                    if (isAdjacentToAnyRoom(nextR, nextC) || wouldWidenCorridor(nextR, nextC, curR, curC)) {
+                        break;
                     }
-                    carveCorridorTile(curR, curC);
+                    carveCorridorTile(nextR, nextC);
+                    curR = nextR;
+                    curC = nextC;
                 }
                 created++;
             }
@@ -1619,36 +1673,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     }
 
     private void placeDoorsAtRoomEntrances() {
-        // Сначала выравниваем вырезанные углы Г-образных и крестообразных комнат, если через них прошёл коридор:
-        // если тайл коридора касается одной и той же комнаты сразу с двух перпендикулярных сторон,
-        // включаем этот угол в пол комнаты, чтобы дверной проём оказался ровно в узком горлышке коридора.
-        boolean mergedCorner;
-        do {
-            mergedCorner = false;
-            for (int r = 1; r < worldRows - 1; r++) {
-                for (int c = 1; c < worldCols - 1; c++) {
-                    if (worldMap[r][c] != 2 || roomIdMap[r][c] != -1) continue;
-
-                    int nId = roomIdMap[r - 1][c];
-                    int sId = roomIdMap[r + 1][c];
-                    int wId = roomIdMap[r][c - 1];
-                    int eId = roomIdMap[r][c + 1];
-
-                    int cornerRoomId = -1;
-                    if (nId != -1 && (nId == wId || nId == eId)) cornerRoomId = nId;
-                    else if (sId != -1 && (sId == wId || sId == eId)) cornerRoomId = sId;
-
-                    if (cornerRoomId != -1) {
-                        worldMap[r][c] = 0;
-                        roomIdMap[r][c] = cornerRoomId;
-                        mergedCorner = true;
-                    }
-                }
-            }
-        } while (mergedCorner);
-
         for (int r = 1; r < worldRows - 1; r++) {
             for (int c = 1; c < worldCols - 1; c++) {
+                isDoorTile[r][c] = false;
                 if (worldMap[r][c] != 2) continue;
 
                 boolean adjRoomN = roomIdMap[r - 1][c] != -1;
@@ -1656,24 +1683,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 boolean adjRoomW = roomIdMap[r][c - 1] != -1;
                 boolean adjRoomE = roomIdMap[r][c + 1] != -1;
 
-                // Ставим дверь, если тайл коридора вплотную примыкает к комнате:
-                // 1) стандартный дверной проём (стены по обе стороны), либо
-                // 2) угловой вход в комнату, где с одной стороны — комната, а соседний тайл коридора идёт вдоль стены
-                boolean verticalDoor = (adjRoomN || adjRoomS)
+                boolean verticalDoor = (adjRoomN ^ adjRoomS)
                         && worldMap[r][c - 1] == 1 && worldMap[r][c + 1] == 1;
-                boolean horizontalDoor = (adjRoomW || adjRoomE)
+                boolean horizontalDoor = (adjRoomW ^ adjRoomE)
                         && worldMap[r - 1][c] == 1 && worldMap[r + 1][c] == 1;
 
-                boolean touchesAnyRoom = adjRoomN || adjRoomS || adjRoomW || adjRoomE;
-                int corridorNeighbors = 0;
-                if (!adjRoomN && worldMap[r - 1][c] == 2) corridorNeighbors++;
-                if (!adjRoomS && worldMap[r + 1][c] == 2) corridorNeighbors++;
-                if (!adjRoomW && worldMap[r][c - 1] == 2) corridorNeighbors++;
-                if (!adjRoomE && worldMap[r][c + 1] == 2) corridorNeighbors++;
-
-                boolean cornerEntranceDoor = touchesAnyRoom && corridorNeighbors <= 1;
-
-                if (verticalDoor || horizontalDoor || cornerEntranceDoor) {
+                if (verticalDoor || horizontalDoor) {
                     isDoorTile[r][c] = true;
                 }
             }
